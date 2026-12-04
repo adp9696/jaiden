@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jaiden</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.js"></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><span class="logo">J</span><div><b>Jaiden</b><small>betting research</small></div></div>
+    <nav class="tabs">
+      <button data-view="chat" class="active">Chat</button>
+      <button data-view="lab">Trend Lab</button>
+      <button data-view="bets">My Bets</button>
+      <button data-view="profile">Profile</button>
+    </nav>
+    <button class="new-chat" id="newChat">+ New chat</button>
+    <div class="history-label">Recent chats</div>
+    <ul class="history" id="history"></ul>
+    <div class="status" id="status"></div>
+  </aside>
+
+  <main>
+    <button class="menu" id="menu" aria-label="Menu">☰</button>
+
+    <!-- CHAT -->
+    <section class="view active" id="view-chat">
+      <div class="messages" id="messages">
+        <div class="welcome" id="welcome">
+          <h1>What are we researching?</h1>
+          <p>Jaiden pulls live odds, removes the vig, tests trends against years of closing lines and reads real game logs, then sizes the bet to your bankroll.</p>
+          <div class="suggestions" id="suggestions">
+            <button>Best value on tonight's NBA slate?</button>
+            <button>What angles does history like for this week's NFL games?</button>
+            <button>How do NFL road underdogs off a bye do ATS since 2010?</button>
+            <button>Break down the Chiefs' next game for me</button>
+            <button>Is Jalen Brunson over 26.5 points a good bet tonight?</button>
+            <button>How am I doing? Am I beating the closing line?</button>
+          </div>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="1" placeholder="Ask Jaiden about a game, prop, trend or your bets…"></textarea>
+        <button type="button" id="stop" class="stop" hidden>Stop</button>
+        <button type="submit" id="send">Send</button>
+      </form>
+    </section>
+
+    <!-- TREND LAB -->
+    <section class="view" id="view-lab">
+      <header class="page-head"><h1>Trend Lab</h1><p>Test any situation against history: no AI in the loop, just the numbers.</p></header>
+      <form class="lab-form" id="labForm">
+        <label>League<select name="sport"><option>nfl</option><option>nba</option><option>mlb</option></select></label>
+        <label>Team<input name="team" placeholder="blank = league-wide"></label>
+        <label>Bet<select name="bet_type"><option value="ats">ATS</option><option value="ou">Over/Under</option><option value="ml">Moneyline</option><option value="su">Straight up</option></select></label>
+        <label>O/U side<select name="side"><option>over</option><option>under</option></select></label>
+        <label>Location<select name="location"><option value="">any</option><option>home</option><option>away</option></select></label>
+        <label>Role<select name="role"><option value="">any</option><option>favorite</option><option>underdog</option></select></label>
+        <label>Spread min<input name="spread_min" type="number" step="0.5" placeholder="e.g. 3"></label>
+        <label>Spread max<input name="spread_max" type="number" step="0.5" placeholder="e.g. 7"></label>
+        <label>Total min<input name="total_min" type="number" step="0.5"></label>
+        <label>Total max<input name="total_max" type="number" step="0.5"></label>
+        <label>After<select name="after"><option value="">any</option><option value="su_win">SU win</option><option value="su_loss">SU loss</option><option value="ats_win">ATS cover</option><option value="ats_loss">ATS loss</option><option value="blowout_loss">blowout loss</option><option value="blowout_win">blowout win</option><option value="over">over</option><option value="under">under</option></select></label>
+        <label>Rest<select name="rest"><option value="">any</option><option value="off_bye">off bye (NFL)</option><option value="short">short week (NFL ≤5d)</option><option value="b2b">back-to-back (NBA)</option><option value="opp_b2b">opp. back-to-back</option></select></label>
+        <label>Divisional<select name="div_game"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+        <label>Primetime<select name="primetime"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+        <label>Wind ≥ mph<input name="wind_min" type="number"></label>
+        <label>Since season<input name="season_min" type="number" placeholder="e.g. 2015"></label>
+        <div class="lab-actions">
+          <button type="submit">Run trend</button>
+          <button type="button" id="scanBtn" class="secondary">Scan upcoming slate</button>
+        </div>
+      </form>
+      <div id="labOut" class="lab-out"></div>
+    </section>
+
+    <!-- BETS -->
+    <section class="view" id="view-bets">
+      <header class="page-head"><h1>My Bets</h1><p>Track results and closing-line value, the best long-run measure of betting skill.</p></header>
+      <div class="tiles" id="perfTiles"></div>
+      <details class="card">
+        <summary>Log a bet</summary>
+        <form class="bet-form" id="betForm">
+          <label>League<select name="sport"><option>nfl</option><option>nba</option><option>mlb</option></select></label>
+          <label>Game<input name="event" required placeholder="KC @ BUF"></label>
+          <label>Market<select name="market"><option value="spreads">Spread</option><option value="totals">Total</option><option value="h2h">Moneyline</option><option value="prop">Prop</option></select></label>
+          <label>Selection<input name="selection" required placeholder="KC / Over / Brunson Over"></label>
+          <label>Line<input name="line" type="number" step="0.5"></label>
+          <label>Odds<input name="odds" type="number" required placeholder="-110"></label>
+          <label>Stake $<input name="stake" type="number" step="0.01" required></label>
+          <label>Book<input name="book" placeholder="draftkings"></label>
+          <button type="submit">Save bet</button>
+        </form>
+      </details>
+      <div class="table-wrap"><table class="bets" id="betsTable"></table></div>
+    </section>
+
+    <!-- PROFILE -->
+    <section class="view" id="view-profile">
+      <header class="page-head"><h1>Profile</h1><p>Jaiden uses this to pick prices at your books and size stakes to your bankroll. Jaiden also remembers preferences you mention in chat.</p></header>
+      <form class="profile-form card" id="profileForm">
+        <label>Name<input name="name"></label>
+        <label>State<input name="state" placeholder="e.g. NJ"></label>
+        <label>Sports<input name="sports" placeholder="nfl, nba, mlb"></label>
+        <label>Sportsbooks<input name="books" placeholder="draftkings, fanduel"></label>
+        <label>Bankroll $<input name="bankroll" type="number" step="1"></label>
+        <label>Unit size $<input name="unit_size" type="number" step="1"></label>
+        <label>Kelly fraction<input name="kelly_fraction" type="number" step="0.05" min="0.05" max="1"></label>
+        <label>Min edge %<input name="min_edge_pct" type="number" step="0.5"></label>
+        <label>Risk tolerance<select name="risk_tolerance"><option>conservative</option><option>moderate</option><option>aggressive</option></select></label>
+        <label>Focus<input name="focus" placeholder="sides, totals, props"></label>
+        <label>Favorite teams<input name="favorite_teams" placeholder="KC, BOS"></label>
+        <label class="wide">Notes<textarea name="notes" rows="3" placeholder="How you like to bet, what to avoid…"></textarea></label>
+        <button type="submit">Save profile</button>
+        <span class="saved" id="profileSaved" hidden>Saved</span>
+      </form>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

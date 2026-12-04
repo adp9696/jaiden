@@ -1,0 +1,34 @@
+[project]
+name = "jaiden"
+version = "0.1.0"
+description = "Jaiden: a sports betting research agent (NFL, NBA, MLB) built on Claude Managed Agents"
+requires-python = ">=3.10"
+dependencies = [
+  "anthropic>=2.17",
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "httpx>=0.27",
+  "pandas>=2.1",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "apscheduler>=3.10,<4",
+  "python-dotenv>=1.0",
+  "nba_api>=1.5",
+  "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["jaiden*"]
+
+[tool.setuptools.package-data]
+jaiden = ["agent/prompt.md", "web/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

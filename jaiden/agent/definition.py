@@ -1,0 +1,49 @@
+"""Jaiden's Managed Agents definition: model, system prompt, built-in and custom tools."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from jaiden import config
+from jaiden import tools as tool_pkg
+
+PROMPT_PATH = Path(__file__).with_name("prompt.md")
+
+
+def system_prompt() -> str:
+    return PROMPT_PATH.read_text()
+
+
+def environment_config() -> dict[str, Any]:
+    return {
+        "type": "cloud",
+        "networking": {
+            "type": "limited",
+            # pip/npm so Jaiden can install pandas etc. for ad-hoc analysis in its sandbox
+            "allow_package_managers": True,
+            # also governs web_search / web_fetch reach
+            "allowed_hosts": config.WEB_HOSTS,
+        },
+    }
+
+
+def agent_definition() -> dict[str, Any]:
+    return {
+        "name": "Jaiden",
+        "description": "Sports betting research agent for NFL, NBA and MLB",
+        "model": {"id": config.MODEL, "effort": "high"},
+        "system": system_prompt(),
+        "tools": [
+            {
+                "type": "agent_toolset_20260401",
+                "default_config": {"enabled": True, "permission_policy": {"type": "auto"}},
+                "configs": [
+                    {"name": "web_search", "enabled": True, "allowed_domains": config.WEB_DOMAINS,
+                     "user_location": {"type": "approximate", "country": "US"}},
+                    {"name": "web_fetch", "enabled": True, "allowed_domains": config.WEB_DOMAINS,
+                     "max_content_tokens": 30000},
+                ],
+            },
+            *tool_pkg.definitions(),
+        ],
+    }

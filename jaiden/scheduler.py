@@ -1,0 +1,78 @@
+"""Background odds snapshots so Jaiden can show line movement and closing lines.
+
+Budget-aware: The Odds API free tier is 500 credits/month. Each snapshot costs 2 credits
+(two markets). A snapshot is only taken for a sport with a game starting soon, and is skipped
+whenever this month's usage is ahead of a straight-line pace toward the monthly budget.
+"""
+from __future__ import annotations
+
+import calendar
+import logging
+from datetime import datetime, timedelta, timezone
+
+from jaiden import config
+from jaiden.data import cache, odds_api
+from jaiden.store import db
+
+log = logging.getLogger("jaiden.scheduler")
+SNAPSHOT_MARKETS = {"nfl": "spreads,totals", "nba": "spreads,totals", "mlb": "h2h,totals"}
+
+
+def within_budget(cost: int = 2, now: datetime | None = None) -> bool:
+    now = now or datetime.now(timezone.utc)
+    used = db.get_api_usage("odds_api")["used"]
+    days = calendar.monthrange(now.year, now.month)[1]
+    pace = config.MONTHLY_ODDS_BUDGET * (now.day / days)
+    return used + cost <= min(pace + 15, config.MONTHLY_ODDS_BUDGET)
+
+
+def snapshot(sport: str, horizon_hours: int = 30) -> int:
+    if not config.ODDS_API_KEY:
+        return 0
+    try:
+        evs = odds_api.events(sport)  # free
+    except cache.SourceError as e:
+        log.warning("events failed for %s: %s", sport, e)
+        return 0
+    now = datetime.now(timezone.utc)
+    soon = [e for e in evs if e.get("commence_time")
+            and now < datetime.fromisoformat(e["commence_time"].replace("Z", "+00:00")) < now + timedelta(hours=horizon_hours)]
+    if not soon:
+        return 0
+    if not within_budget():
+        log.info("skipping %s snapshot: ahead of monthly credit pace", sport)
+        return 0
+    prof = db.get_profile()
+    try:
+        data = odds_api.odds(sport, SNAPSHOT_MARKETS[sport], books=prof["books"], ttl=0)
+    except cache.SourceError as e:
+        log.warning("odds snapshot failed for %s: %s", sport, e)
+        return 0
+    n = sum(db.save_snapshots(odds_api.snapshot_rows(e)) for e in data)
+    log.info("saved %d %s snapshot rows", n, sport)
+    return n
+
+
+def run_cycle(horizon_hours: int = 30) -> dict[str, int]:
+    out = {}
+    for sport in db.get_profile().get("sports", config.SPORTS):
+        out[sport] = snapshot(sport, horizon_hours)
+    return out
+
+
+def start():
+    """Start the background scheduler (returns it, or None when disabled)."""
+    if not (config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY):
+        return None
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    sched = BackgroundScheduler(timezone="America/New_York")
+    # morning (overnight moves), afternoon, and just before most first pitches/tip-offs/kickoffs
+    for hour, minute in ((10, 5), (15, 35), (18, 40)):
+        sched.add_job(run_cycle, "cron", hour=hour, minute=minute, id=f"snap_{hour}", replace_existing=True)
+    # NFL lines move all week: a mid-week snapshot when games are within a week
+    sched.add_job(lambda: snapshot("nfl", horizon_hours=24 * 7), "cron", day_of_week="tue,thu,sat", hour=11, minute=20,
+                  id="snap_nfl_week", replace_existing=True)
+    sched.start()
+    log.info("odds snapshot scheduler started")
+    return sched
