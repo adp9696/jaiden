@@ -139,21 +139,22 @@ def line_movement(sport: str, team: str, market: str = "spreads", user_id: str =
 
 @tool("find_edges",
       "Scan a league's upcoming games for +EV bets: compares every book's price with the no-vig fair price "
-      "(Pinnacle if available, else multi-book consensus) and ranks positive expected-value bets, limited to the user's "
-      "books unless all_books=true. Pass `event` (a team) with `prop_markets` to scan player props for one game.",
+      "(Pinnacle if available, else multi-book consensus) and ranks positive expected-value bets at every book quoting "
+      "the game (each edge names its book). Set only_my_books=true only if the user asks to limit results to their "
+      "profile's books. Pass `event` (a team) with `prop_markets` to scan player props for one game.",
       {"sport": SPORT,
        "markets": {"type": "array", "items": {"type": "string", "enum": ["h2h", "spreads", "totals"]}},
        "min_ev_pct": {"type": "number", "description": "Minimum EV% to report (default: user's profile min_edge_pct)"},
-       "all_books": {"type": "boolean"},
+       "only_my_books": {"type": "boolean", "description": "Limit to the user's profile books (default false: every book)"},
        "event": {"type": "string", "description": "Team in the game whose props to scan"},
        "prop_markets": {"type": "array", "items": {"type": "string"},
                         "description": "Prop stats, e.g. ['points','rebounds'] (NBA), ['passing_yards'] (NFL), ['strikeouts'] (MLB)"}},
       ["sport"])
-def find_edges(sport: str, markets: list[str] | None = None, min_ev_pct: float | None = None, all_books: bool = False,
+def find_edges(sport: str, markets: list[str] | None = None, min_ev_pct: float | None = None, only_my_books: bool = False,
                event: str | None = None, prop_markets: list[str] | None = None, user_id: str = "default") -> dict[str, Any]:
     prof = _profile(user_id)
     min_ev = prof["min_edge_pct"] if min_ev_pct is None else min_ev_pct
-    my_books = None if all_books else prof["books"]
+    my_books = prof["books"] if only_my_books else None
     found: list[dict[str, Any]] = []
     if prop_markets:
         if not event:

@@ -66,3 +66,21 @@ def test_bankroll_calc():
     assert d["no_vig"]["hold_pct"] > 0
     d = json.loads(tools.run("bankroll_calc", {"odds": 120, "win_prob": 0.5})[0])
     assert d["ev_pct"] == pytest.approx(10.0) and d["kelly"]["stake"] > 0
+
+
+def test_find_edges_scans_every_book_by_default(monkeypatch):
+    """A +EV price at a book outside the user's profile must still be reported (and named)."""
+    from jaiden.data import odds_api
+    from tests.test_market import event
+
+    ev = event()
+    ev["sport"] = "nfl"
+    ev["books"]["betrivers"] = ev["books"].pop("fanduel")  # the outlier price now lives at a book the user didn't list
+    monkeypatch.setattr(odds_api, "odds", lambda sport, markets, books=None, ttl=None: [ev])
+    tools.run("update_profile", {"books": ["draftkings"], "min_edge_pct": 1.0})
+
+    d = json.loads(tools.run("find_edges", {"sport": "nfl", "markets": ["spreads"]})[0])
+    assert any(x["book"] == "betrivers" and x["selection"] == "BUF" for x in d["edges"])
+
+    mine = json.loads(tools.run("find_edges", {"sport": "nfl", "markets": ["spreads"], "only_my_books": True})[0])
+    assert all(x["book"] == "draftkings" for x in mine["edges"])
