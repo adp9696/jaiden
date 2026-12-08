@@ -1,12 +1,62 @@
-/* Jaiden frontend: chat over SSE, Trend Lab, bet tracker, profile. */
+/* Jaiden frontend: chat over SSE, tonight's slate, bet tracker, profile. */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const md = (s) => (window.marked && window.DOMPurify) ? DOMPurify.sanitize(marked.parse(s || "")) : `<p>${esc(s).replace(/\n/g, "<br>")}</p>`;
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const ICON = {
+  check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  x: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>`,
+  chev: `<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>`,
+};
 
 let chatId = null;
 let busy = false;
+let profile = {};
+
+/* ---------------- shared helpers ---------------- */
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+let toastTimer;
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+function countUp(root) {
+  $$("[data-count]", root).forEach((el) => {
+    const end = Number(el.dataset.count), dec = Number(el.dataset.dec || 0);
+    const pre = el.dataset.pre || "", suf = el.dataset.suf || "";
+    const fmt = (v) => `${v < 0 ? "-" : el.dataset.sign && v > 0 ? "+" : ""}${pre}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}${suf}`;
+    if (reducedMotion() || !isFinite(end)) { el.textContent = fmt(end); return; }
+    const t0 = performance.now(), dur = 700;
+    const step = (t) => {
+      const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmt(end * e);
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+/* ---------------- theme ---------------- */
+function currentTheme() {
+  return document.documentElement.dataset.theme || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+$("#themeToggle").addEventListener("click", () => {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("jaiden-theme", next); } catch { /* storage unavailable */ }
+  if ($("#view-bets").classList.contains("active")) loadBets();
+});
 
 /* ---------------- navigation ---------------- */
 function show(view) {
@@ -14,33 +64,32 @@ function show(view) {
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   $("#sidebar").classList.remove("open");
   if (view === "bets") loadBets();
-  if (view === "profile") loadProfile();
+  if (view === "profile") loadProfileForm();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $("#menu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-
-async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || r.statusText);
-  return data;
-}
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); newChat(); }
+});
 
 /* ---------------- status + history ---------------- */
 async function loadStatus() {
   try {
     const s = await api("/api/status");
     const c = s.odds_credits || {};
-    $("#status").innerHTML = `
-      <div><span class="dot" style="background:${s.provisioned ? "var(--good)" : "var(--bad)"}"></span>${s.provisioned ? "Agent ready" : "Run scripts/provision.py"}</div>
-      <div><span class="dot" style="background:${s.odds_api_key ? "var(--good)" : "var(--bad)"}"></span>${s.odds_api_key ? `Odds API: ${c.remaining ?? "?"} credits left` : "No Odds API key (live odds off)"}</div>
-      <div><span class="dot" style="background:${s.snapshots ? "var(--good)" : "var(--text-2)"}"></span>Line snapshots ${s.snapshots ? "on" : "off"}</div>`;
+    const row = (ok, text, off = "var(--bad)") => `<div><span class="dot" style="background:${ok ? "var(--good)" : off}"></span>${text}</div>`;
+    $("#status").innerHTML =
+      row(s.provisioned, s.provisioned ? "Agent ready" : "Run scripts/provision.py") +
+      row(s.odds_api_key, s.odds_api_key ? `${c.remaining ?? "?"} odds credits left` : "Live odds off (no key)") +
+      row(s.snapshots, `Line tracking ${s.snapshots ? "on" : "off"}`, "var(--text-3)");
   } catch { /* ignore */ }
 }
 async function loadHistory() {
   const chats = await api("/api/chats").catch(() => []);
-  $("#history").innerHTML = chats.map((c) => `<li data-id="${esc(c.chat_id)}" class="${c.chat_id === chatId ? "active" : ""}" title="${esc(c.title)}">${esc(c.title)}</li>`).join("");
-  $$("#history li").forEach((li) => li.addEventListener("click", () => openChat(li.dataset.id)));
+  $("#history").innerHTML = chats.length
+    ? chats.map((c) => `<li data-id="${esc(c.chat_id)}" class="${c.chat_id === chatId ? "active" : ""}" title="${esc(c.title)}">${esc(c.title)}</li>`).join("")
+    : `<li class="empty">No research yet</li>`;
+  $$("#history li[data-id]").forEach((li) => li.addEventListener("click", () => openChat(li.dataset.id)));
 }
 async function openChat(id) {
   chatId = id;
@@ -50,49 +99,181 @@ async function openChat(id) {
   for (const m of msgs) addMessage(m.role, m.content);
   loadHistory();
 }
-$("#newChat").addEventListener("click", () => {
+function newChat() {
   chatId = null;
   $("#messages").innerHTML = "";
   $("#messages").append(welcomeEl);
   show("chat");
   loadHistory();
-});
+  input.focus();
+}
+$("#newChat").addEventListener("click", newChat);
+
+/* ---------------- welcome: greeting + slate ---------------- */
+const welcomeEl = $("#welcome");
+$$("#suggestions button").forEach((b) => b.addEventListener("click", () => send(b.dataset.prompt)));
+
+function renderGreeting() {
+  const h = new Date().getHours();
+  const part = h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  const name = (profile.name || "").trim().split(/\s+/)[0];
+  $("#greeting").innerHTML = name ? `${part}, <span class="name">${esc(name)}</span>.` : `${part}.`;
+  $("#todayLabel").textContent = `${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })} · Markets open`;
+}
+
+const slate = {};      // sport -> games
+let slateSport = null;
+const isFinal = (g) => /^final/i.test(g.status || "");
+const isLive = (g) => !isFinal(g) && !/^(scheduled|postponed|canceled|cancelled|delayed)/i.test(g.status || "") && g.status;
+function spreadText(g) {
+  if (g.home_spread == null) return null;
+  if (g.home_spread === 0) return "PK";
+  return g.home_spread < 0 ? `${g.home} ${g.home_spread}` : `${g.away} -${g.home_spread}`;
+}
+async function loadSlate() {
+  const sports = (profile.sports && profile.sports.length ? profile.sports : ["nfl", "nba", "mlb"]).map((s) => s.toLowerCase());
+  const res = await Promise.allSettled(sports.map((s) => api("/api/tools/schedule", { method: "POST", body: JSON.stringify({ sport: s }) })));
+  res.forEach((r, i) => { if (r.status === "fulfilled" && r.value.games?.length) slate[sports[i]] = r.value.games; });
+  const avail = Object.keys(slate);
+  if (!avail.length) { $("#slate").hidden = true; return; }
+  slateSport = avail.find((s) => slate[s].some((g) => !isFinal(g))) || avail[0];
+  $("#sportSwitch").innerHTML = avail.map((s) =>
+    `<button role="tab" data-sport="${s}" aria-selected="${s === slateSport}" class="${s === slateSport ? "active" : ""}">${s.toUpperCase()}<span class="count">${slate[s].length}</span></button>`).join("");
+  $$("#sportSwitch button").forEach((b) => b.addEventListener("click", () => {
+    slateSport = b.dataset.sport;
+    $$("#sportSwitch button").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b); });
+    renderSlate();
+  }));
+  $("#slate").hidden = false;
+  renderSlate();
+}
+function renderSlate() {
+  const order = (g) => (isLive(g) ? 0 : isFinal(g) ? 2 : 1);
+  const games = [...slate[slateSport]].sort((a, b) => order(a) - order(b) || new Date(a.date) - new Date(b.date));
+  $("#slateStrip").innerHTML = games.map((g, i) => {
+    const live = isLive(g), fin = isFinal(g);
+    const d = new Date(g.date);
+    const sameDay = d.toDateString() === new Date().toDateString();
+    const when = live ? `<span class="live-dot red"></span>${esc(/in progress/i.test(g.status) ? "Live" : g.status)}`
+      : fin ? "Final"
+      : `${sameDay ? "" : d.toLocaleDateString(undefined, { weekday: "short" }) + " · "}${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    const score = (v) => (live || fin) && v != null ? `<span class="sc">${v}</span>` : "<span></span>";
+    const rec = (r) => (r ? `<span class="rec">${esc(r)}</span>` : "");
+    const sp = spreadText(g);
+    const lines = [sp && `<span>${esc(sp)}</span>`, g.total_line != null && `<span>O/U ${g.total_line}</span>`].filter(Boolean).join("");
+    return `<button class="game${fin ? " is-final" : ""}" style="animation-delay:${Math.min(i, 8) * 35}ms" data-i="${i}">
+      <span class="when${live ? " live" : fin ? " final" : ""}">${when}</span>
+      <span class="teams"><span><b>${esc(g.away)}</b>${rec(g.away_record)}</span>${score(g.away_score)}<span><b>${esc(g.home)}</b>${rec(g.home_record)}</span>${score(g.home_score)}</span>
+      ${lines ? `<span class="lines">${lines}</span>` : ""}
+      <span class="ask">Ask Jaiden →</span>
+    </button>`;
+  }).join("");
+  $$("#slateStrip .game").forEach((b) => b.addEventListener("click", () => {
+    const g = games[Number(b.dataset.i)], L = slateSport.toUpperCase(), m = `${g.away} @ ${g.home}`;
+    send(isLive(g) ? `${m} (${L}) is live right now. Any in-game angles worth a look?`
+      : isFinal(g) ? `Recap ${m} (${L}): how did the closing line and the trends call it?`
+      : `Break down ${m} (${L}) for me. Where's the value?`);
+  }));
+}
 
 /* ---------------- chat ---------------- */
-const welcomeEl = $("#welcome");
-$$("#suggestions button").forEach((b) => b.addEventListener("click", () => send(b.textContent)));
-
 function addMessage(role, text) {
   welcomeEl.remove();
   const el = document.createElement("div");
   el.className = `msg ${role}`;
-  el.innerHTML = role === "user" ? `<div class="bubble">${esc(text)}</div>` : `<div class="tools"></div><div class="bubble">${md(text)}</div>`;
+  if (role === "user") {
+    el.innerHTML = `<div class="bubble">${esc(text)}</div>`;
+  } else {
+    el.innerHTML = `<div class="avatar" aria-hidden="true">J</div><div class="body">
+      <details class="trail" hidden><summary><span class="ring"></span><span class="tick">${ICON.check}</span><span class="t">Researching</span><span class="count"></span>${ICON.chev}</summary><ol class="steps"></ol></details>
+      <div class="bubble"></div>
+      <div class="msg-actions"><button type="button" class="copy">${ICON.copy}Copy</button></div></div>`;
+    el.raw = text || "";
+    const bubble = $(".bubble", el);
+    bubble.innerHTML = md(text);
+    enhance(bubble);
+    $(".copy", el).addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(el.raw); toast("Copied"); } catch { toast("Couldn't copy"); }
+    });
+  }
   $("#messages").append(el);
   el.scrollIntoView({ block: "end" });
   return el;
 }
 
+/* Number highlights: EV / edge / CLV / ROI percentages and p-values become pills. */
+const HL = /((?:[+\-−]\s?)?\d+(?:\.\d+)?%\s?(?:EV|edge|CLV|ROI|hold)\b)|(\b(?:EV|edge|CLV|ROI)\b(?:\s?(?:of|:|=))?\s?[+\-−]?\d+(?:\.\d+)?%)|(\bp\s?(?:=|<|≈)\s?0?\.\d+)/gi;
+function pillClass(m) {
+  if (/^p/i.test(m)) return parseFloat(m.replace(/^[^.\d]*/, "")) < 0.05 ? "pos" : "neu";
+  if (/hold/i.test(m)) return "neu";
+  const n = parseFloat(m.match(/[+\-−]?\s?\d+(?:\.\d+)?/)[0].replace(/\s|−/g, (c) => (c === "−" ? "-" : "")));
+  return n > 0 ? "pos" : n < 0 ? "neg" : "neu";
+}
+function enhance(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement.closest("code, pre, .pill") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    HL.lastIndex = 0;
+    if (!HL.test(text)) continue;
+    HL.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0, m;
+    while ((m = HL.exec(text))) {
+      frag.append(text.slice(last, m.index));
+      const span = document.createElement("span");
+      span.className = `pill ${pillClass(m[0])}`;
+      span.textContent = m[0];
+      frag.append(span);
+      last = m.index + m[0].length;
+    }
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+  }
+  $$("td", root).forEach((td) => { if (/^[+\-−$]?\$?\d[\d,.]*%?$|^[+\-]\d+$/.test(td.textContent.trim())) td.classList.add("n"); });
+}
+
 const input = $("#input");
-input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; });
+const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; };
+input.addEventListener("input", grow);
 input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
 $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });
 $("#stop").addEventListener("click", () => chatId && fetch(`/api/chats/${chatId}/interrupt`, { method: "POST" }));
+
+const THINKING = `<p class="thinking"><span class="dots"><i></i><i></i><i></i></span>Researching</p>`;
 
 async function send(text) {
   text = (text || "").trim();
   if (!text || busy) return;
   busy = true;
-  input.value = ""; input.style.height = "auto";
+  input.value = ""; grow();
   $("#send").disabled = true; $("#stop").hidden = false;
   addMessage("user", text);
   const el = addMessage("assistant", "");
-  const tools = $(".tools", el), bubble = $(".bubble", el);
-  bubble.innerHTML = `<p class="thinking">Researching…</p>`;
+  const trail = $(".trail", el), steps = $(".steps", trail), bubble = $(".bubble", el);
+  let userToggled = false, autoClosed = false;
+  $("summary", trail).addEventListener("click", () => { userToggled = true; });
+  const setCount = () => {
+    const n = steps.children.length;
+    $(".count", trail).textContent = n ? `${n} step${n === 1 ? "" : "s"}` : "";
+  };
+  bubble.innerHTML = THINKING;
   const parts = new Map(); // message id -> text
-  const render = () => { bubble.innerHTML = md([...parts.values()].join("\n\n")) || `<p class="thinking">Researching…</p>`; };
+  const render = () => {
+    const raw = [...parts.values()].join("\n\n");
+    el.raw = raw;
+    if (!raw.trim()) { bubble.innerHTML = THINKING; return; }
+    bubble.innerHTML = md(raw);
+    enhance(bubble);
+    if (!autoClosed && !userToggled && trail.open) { trail.open = false; autoClosed = true; }
+  };
 
   try {
     const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, chat_id: chatId }) });
+    if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -110,13 +291,15 @@ async function send(text) {
         else if (ev.type === "delta") { parts.set(ev.id, (parts.get(ev.id) || "") + ev.text); render(); }
         else if (ev.type === "message") { parts.set(ev.id, ev.text); render(); }
         else if (ev.type === "tool_start") {
-          const c = document.createElement("span");
-          c.className = "chip"; c.dataset.id = ev.id;
-          c.innerHTML = `<span class="spin"></span><span>${esc(ev.label)}</span>${ev.detail ? `<span class="detail">${esc(ev.detail)}</span>` : ""}`;
-          tools.append(c);
+          if (trail.hidden) { trail.hidden = false; trail.open = !autoClosed; }
+          const li = document.createElement("li");
+          li.className = "step"; li.dataset.id = ev.id;
+          li.innerHTML = `<span class="no">${steps.children.length + 1}</span><span class="lbl">${esc(ev.label)}${ev.detail ? `<small>${esc(ev.detail)}</small>` : ""}</span><span class="st run"></span>`;
+          steps.append(li);
+          setCount();
         } else if (ev.type === "tool_end") {
-          const c = tools.querySelector(`[data-id="${CSS.escape(ev.id)}"]`);
-          if (c) c.classList.add(ev.error ? "err" : "done");
+          const li = steps.querySelector(`[data-id="${CSS.escape(ev.id)}"]`);
+          if (li) { li.classList.add(ev.error ? "err" : "done"); const st = $(".st", li); st.classList.remove("run"); st.innerHTML = ev.error ? ICON.x : ICON.check; }
         } else if (ev.type === "error") {
           bubble.insertAdjacentHTML("beforeend", `<p class="error">${esc(ev.message)}</p>`);
         }
@@ -124,137 +307,54 @@ async function send(text) {
       }
     }
   } catch (err) {
+    if (!parts.size) bubble.innerHTML = "";
     bubble.insertAdjacentHTML("beforeend", `<p class="error">${esc(err.message)}</p>`);
   } finally {
-    $$(".chip:not(.done):not(.err)", tools).forEach((c) => c.classList.add("done"));
+    $$(".st.run", steps).forEach((st) => { st.classList.remove("run"); st.innerHTML = ICON.check; st.parentElement.classList.add("done"); });
+    const n = steps.children.length;
+    trail.classList.add("done");
+    $(".t", trail).textContent = `Researched with ${n} tool${n === 1 ? "" : "s"}`;
+    $(".count", trail).textContent = "";
     if (!parts.size && !$(".error", bubble)) bubble.innerHTML = `<p class="error">No response.</p>`;
     busy = false; $("#send").disabled = false; $("#stop").hidden = true;
     loadStatus();
   }
 }
 
-/* ---------------- Trend Lab ---------------- */
-let chart;
-function labArgs() {
-  const f = Object.fromEntries(new FormData($("#labForm")).entries());
-  const filters = {};
-  for (const k of ["location", "role", "after"]) if (f[k]) filters[k] = f[k];
-  for (const k of ["spread_min", "spread_max", "total_min", "total_max", "wind_min", "season_min"]) if (f[k] !== "") filters[k] = Number(f[k]);
-  for (const k of ["div_game", "primetime"]) if (f[k]) filters[k] = f[k] === "true";
-  if (f.rest === "off_bye") filters.off_bye = true;
-  if (f.rest === "short") filters.rest_max = 5;
-  if (f.rest === "b2b") filters.back_to_back = true;
-  if (f.rest === "opp_b2b") filters.opp_back_to_back = true;
-  const args = { sport: f.sport, bet_type: f.bet_type, filters };
-  if (f.team) args.team = f.team;
-  if (f.bet_type === "ou") args.side = f.side;
-  return args;
-}
-const tile = (k, v, s = "") => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v ?? "-"}</div>${s ? `<div class="s">${esc(s)}</div>` : ""}</div>`;
-const pct = (x) => (x == null ? "-" : `${x}%`);
-
-$("#labForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const out = $("#labOut");
-  out.innerHTML = `<p class="thinking">Crunching history…</p>`;
-  try {
-    const d = await api("/api/tools/team_trends", { method: "POST", body: JSON.stringify(labArgs()) });
-    const r = d.result;
-    const L = d.league_same_situation;
-    const roi = r["roi_pct_at_-110"] ?? r.roi_pct;
-    out.innerHTML = `
-      <div class="tiles">
-        ${tile("Record", esc(r.record), `${d.team} · ${d.seasons || ""}`)}
-        ${tile("Win rate", pct(r.win_pct), r.ci95_win_pct ? `95% CI ${r.ci95_win_pct[0]}–${r.ci95_win_pct[1]}%` : "")}
-        ${tile("ROI", roi == null ? "-" : `<span class="${roi >= 0 ? "pos" : "neg"}">${roi > 0 ? "+" : ""}${roi}%</span>`, r.bet === "ml" ? "at actual moneylines" : "at -110")}
-        ${tile("p-value", r.p_value ?? "-", "vs. break-even, one-sided")}
-        ${tile("Last 3 seasons", esc(r.last_3_seasons?.record || "-"), r.last_3_seasons ? pct(r.last_3_seasons.win_pct) : "")}
-        ${L ? tile("League, same spot", esc(L.record), `${pct(L.win_pct)} · p ${L.p_value ?? "-"}`) : ""}
-      </div>
-      <div class="verdict"><b>Verdict:</b> ${esc(r.verdict)}${r.split_halves_win_pct ? ` · first/second half of sample: ${r.split_halves_win_pct.map(pct).join(" / ")}` : ""}</div>
-      ${r.by_season ? `<div class="card chart-card"><canvas id="seasonChart" aria-label="Win rate by season"></canvas></div>` : ""}
-      ${r.recent_games?.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Date</th><th>Team</th><th>Opp</th><th>Venue</th><th>Score</th><th>Line</th><th>Total</th><th>Result</th></tr></thead><tbody>
-        ${r.recent_games.slice().reverse().map((g) => `<tr><td>${g.date}</td><td>${esc(g.team)}</td><td>${esc(g.opp)}</td><td>${g.home ? "home" : "away"}</td><td>${g.score}</td><td>${g.line ?? "-"}</td><td>${g.total ?? "-"}</td><td class="${g.result === "W" ? "pos" : g.result === "L" ? "neg" : ""}">${g.result}</td></tr>`).join("")}
-      </tbody></table></div>` : ""}`;
-    if (r.by_season) drawSeasons(r.by_season, r.bet);
-  } catch (err) {
-    out.innerHTML = `<p class="error">${esc(err.message)}</p>`;
-  }
-});
-
-function drawSeasons(bySeason, bet) {
-  if (!window.Chart) return;
-  const labels = Object.keys(bySeason);
-  const recs = Object.values(bySeason).map((s) => s.split("-").map(Number));
-  const vals = recs.map(([w, l]) => (w + l ? +(100 * w / (w + l)).toFixed(1) : null));
-  const be = bet === "ml" || bet === "su" ? 50 : 52.4;
-  chart?.destroy();
-  const text2 = css("--text-2"), border = css("--border");
-  chart = new Chart($("#seasonChart"), {
-    type: "bar",
-    data: {
-      labels,
-      datasets: [
-        { label: "Win %", data: vals, backgroundColor: css("--series-1"), borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: "bottom", maxBarThickness: 24 },
-        { type: "line", label: `Break-even ${be}%`, data: labels.map(() => be), borderColor: css("--ref-line"), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, pointHitRadius: 0 },
-      ],
-    },
-    options: {
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { labels: { color: text2, boxWidth: 12 } },
-        title: { display: true, text: "Win rate by season", color: css("--text"), align: "start" },
-        tooltip: { callbacks: { label: (c) => c.datasetIndex === 0 ? `${c.parsed.y}% (${Object.values(bySeason)[c.dataIndex]})` : c.dataset.label } },
-      },
-      scales: {
-        y: { min: 0, max: 100, ticks: { color: text2, callback: (v) => v + "%" }, grid: { color: border } },
-        x: { ticks: { color: text2 }, grid: { display: false } },
-      },
-    },
-  });
-}
-
-$("#scanBtn").addEventListener("click", async () => {
-  const out = $("#labOut");
-  const sport = new FormData($("#labForm")).get("sport");
-  out.innerHTML = `<p class="thinking">Testing every situational combination for upcoming ${sport.toUpperCase()} games…</p>`;
-  try {
-    const d = await api("/api/tools/scan_slate", { method: "POST", body: JSON.stringify({ sport }) });
-    if (d.note) { out.innerHTML = `<p>${esc(d.note)}</p>`; return; }
-    const rows = (list) => list.map((a) => `<tr><td>${esc(a.game)}</td><td><b>${esc(a.pick)}</b></td><td>${esc(a.situation)}</td><td>${a.record}</td><td>${a.win_pct}%</td><td class="${a["roi_pct_at_-110"] >= 0 ? "pos" : "neg"}">${a["roi_pct_at_-110"]}%</td><td>${a.p_value}</td><td>${a.last_3_seasons}</td><td>${a.halves_win_pct.join(" / ")}</td></tr>`).join("");
-    const head = `<thead><tr><th>Game</th><th>Pick</th><th>Situation</th><th>Record</th><th>Win%</th><th>ROI</th><th>p</th><th>Last 3 yrs</th><th>Halves</th></tr></thead>`;
-    out.innerHTML = `
-      <div class="verdict"><b>${d.survived_fdr}</b> angle(s) survived multiple-testing correction out of <b>${d.tested}</b> tested across ${d.games_scanned.length} games. ${esc(d.method)}</div>
-      ${d.angles.length ? `<h3>Angles</h3><div class="table-wrap"><table class="data">${head}<tbody>${rows(d.angles)}</tbody></table></div>` : ""}
-      ${d.exploratory_leans?.length ? `<h3>Exploratory leans</h3><p class="thinking">Individually significant and stable across both halves, but not strong enough to survive correction for the number of tests. Treat as context, not a bet on their own.</p><div class="table-wrap"><table class="data">${head}<tbody>${rows(d.exploratory_leans)}</tbody></table></div>` : ""}`;
-  } catch (err) {
-    out.innerHTML = `<p class="error">${esc(err.message)}</p>`;
-  }
-});
-
 /* ---------------- bets ---------------- */
+const tile = (k, v, s = "", hero = false) => `<div class="tile${hero ? " hero" : ""}"><div class="k">${esc(k)}</div><div class="v">${v ?? "-"}</div>${s ? `<div class="s">${esc(s)}</div>` : ""}</div>`;
+const num = (v, { dec = 0, pre = "", suf = "", sign = false, color = false } = {}) => v == null ? "-"
+  : `<span class="${color ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : ""}" data-count="${v}" data-dec="${dec}" data-pre="${pre}" data-suf="${suf}"${sign ? ' data-sign="1"' : ""}>${v}</span>`;
+let plChart;
+
 async function loadBets() {
   const [bets, perf] = await Promise.all([api("/api/bets"), api("/api/performance")]);
   const o = perf.overall || {};
   $("#perfTiles").innerHTML =
-    tile("Record", esc(o.record || "0-0"), `${o.bets || 0} settled`) +
-    tile("Profit", o.profit == null ? "-" : `<span class="${o.profit >= 0 ? "pos" : "neg"}">${o.profit >= 0 ? "+" : ""}$${o.profit}</span>`) +
-    tile("ROI", pct(o.roi_pct)) +
-    tile("Avg CLV", o.avg_clv_pct == null ? "-" : `${o.avg_clv_pct}%`, o.clv_sample ? `${o.clv_sample} bets with a closing line` : "needs closing lines") +
-    tile("Beat the close", pct(o.beat_close_pct)) +
-    tile("Open exposure", `$${perf.open_exposure ?? 0}`);
+    tile("Profit", num(o.profit, { dec: 2, pre: "$", sign: true, color: true }), `${o.bets || 0} settled bets`, true) +
+    tile("ROI", num(o.roi_pct, { dec: 1, suf: "%", sign: true, color: true }), "return on amount staked", true) +
+    tile("Avg CLV", num(o.avg_clv_pct, { dec: 2, suf: "%", sign: true, color: true }), o.clv_sample ? `${o.clv_sample} bets with a closing line` : "needs closing lines", true) +
+    tile("Record", esc(o.record || "0-0")) +
+    tile("Beat the close", num(o.beat_close_pct, { dec: 0, suf: "%" })) +
+    tile("Open exposure", num(perf.open_exposure ?? 0, { dec: 0, pre: "$" }));
+  $$("#perfTiles .tile").forEach((t, i) => (t.style.animationDelay = `${i * 40}ms`));
+  countUp($("#perfTiles"));
+  drawPL(bets);
+
   $("#betsTable").innerHTML = `<thead><tr><th>Placed</th><th>Game</th><th>Bet</th><th>Odds</th><th>Stake</th><th>Book</th><th>Close</th><th>Result</th><th>P/L</th><th></th></tr></thead><tbody>` +
-    bets.map((b) => `<tr>
+    (bets.length ? bets.map((b) => `<tr>
       <td>${esc(b.placed_at.slice(0, 10))}</td><td>${esc(b.event)}</td>
-      <td>${esc(b.selection)} ${b.line ?? ""} <span class="thinking">${esc(b.market)}</span></td>
-      <td>${b.odds > 0 ? "+" : ""}${b.odds}</td><td>$${b.stake}</td><td>${esc(b.book || "")}</td>
-      <td>${b.closing_odds ?? "-"}</td>
-      <td>${b.result === "pending" ? `<select data-settle="${b.id}"><option value="">pending</option><option>win</option><option>loss</option><option>push</option><option>void</option></select>` : esc(b.result)}</td>
-      <td class="${(b.profit || 0) >= 0 ? "pos" : "neg"}">${b.profit == null ? "" : (b.profit >= 0 ? "+" : "") + b.profit}</td>
-      <td><button class="secondary" data-del="${b.id}" title="Delete">✕</button></td></tr>`).join("") + "</tbody>";
+      <td><b>${esc(b.selection)}</b> ${b.line ?? ""}<span class="mk">${esc(b.market)}</span></td>
+      <td class="n">${b.odds > 0 ? "+" : ""}${b.odds}</td><td class="n">$${b.stake}</td><td>${esc(b.book || "")}</td>
+      <td class="n">${b.closing_odds ?? "-"}</td>
+      <td>${b.result === "pending" ? `<select data-settle="${b.id}" aria-label="Settle bet"><option value="">pending</option><option>win</option><option>loss</option><option>push</option><option>void</option></select>` : `<span class="res ${esc(b.result)}">${esc(b.result)}</span>`}</td>
+      <td class="n ${(b.profit || 0) > 0 ? "pos" : (b.profit || 0) < 0 ? "neg" : ""}">${b.profit == null ? "" : (b.profit >= 0 ? "+" : "") + b.profit}</td>
+      <td><button class="secondary" data-del="${b.id}" title="Delete bet" aria-label="Delete bet">✕</button></td></tr>`).join("")
+      : `<tr class="empty-row"><td colspan="10">No bets yet. Log one above, or tell Jaiden "log 1 unit on KC -3 at -110".</td></tr>`) + "</tbody>";
   $$("[data-settle]").forEach((s) => s.addEventListener("change", async () => {
     if (!s.value) return;
     await api(`/api/bets/${s.dataset.settle}/settle`, { method: "POST", body: JSON.stringify({ result: s.value }) });
+    toast(`Settled as ${s.value}`);
     loadBets();
   }));
   $$("[data-del]").forEach((b) => b.addEventListener("click", async () => {
@@ -263,6 +363,50 @@ async function loadBets() {
     loadBets();
   }));
 }
+
+function drawPL(bets) {
+  const settled = bets.filter((b) => b.result !== "pending" && b.profit != null)
+    .sort((a, b) => a.placed_at.localeCompare(b.placed_at) || a.id - b.id);
+  plChart?.destroy();
+  if (settled.length < 2 || !window.Chart) { $("#plCard").hidden = true; return; }
+  $("#plCard").hidden = false;
+  let run = 0;
+  const pts = [0, ...settled.map((b) => (run = +(run + b.profit).toFixed(2)))];
+  $("#plSub").textContent = `${settled.length} settled bets`;
+  const line = css("--accent"), text2 = css("--text-2"), grid = css("--grid"), ref = css("--ref-line");
+  const ctx = $("#plChart").getContext("2d");
+  const fill = ctx.createLinearGradient(0, 0, 0, 240);
+  fill.addColorStop(0, line + "33"); fill.addColorStop(1, line + "00");
+  plChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: ["Start", ...settled.map((b) => b.placed_at.slice(5, 10))],
+      datasets: [{ data: pts, borderColor: line, backgroundColor: fill, fill: "origin", borderWidth: 2, tension: 0,
+        pointRadius: 0, pointHoverRadius: 5, pointHoverBackgroundColor: line, pointHoverBorderColor: css("--surface"), pointHoverBorderWidth: 2 }],
+    },
+    options: {
+      maintainAspectRatio: false,
+      animation: reducedMotion() ? false : { duration: 600 },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          displayColors: false, padding: 10,
+          callbacks: {
+            title: (c) => { const b = settled[c[0].dataIndex - 1]; return b ? `${b.event} · ${b.placed_at.slice(0, 10)}` : "Start"; },
+            label: (c) => { const b = settled[c.dataIndex - 1]; if (!b) return "Running total: $0"; return [`${b.selection} ${b.line ?? ""} (${b.result}, ${b.profit >= 0 ? "+" : ""}$${b.profit})`, `Running total: ${c.parsed.y >= 0 ? "+" : ""}$${c.parsed.y}`]; },
+          },
+        },
+      },
+      scales: {
+        y: { ticks: { color: text2, callback: (v) => `${v < 0 ? "-" : ""}$${Math.abs(v)}` }, border: { display: false },
+          grid: { color: (c) => (c.tick.value === 0 ? ref : grid), lineWidth: (c) => (c.tick.value === 0 ? 1.5 : 1) } },
+        x: { ticks: { color: text2, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { display: false } },
+      },
+    },
+  });
+}
+
 $("#betForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target).entries());
@@ -270,16 +414,17 @@ $("#betForm").addEventListener("submit", async (e) => {
   for (const k of Object.keys(bet)) if (bet[k] === "" || bet[k] === null) delete bet[k];
   await api("/api/bets", { method: "POST", body: JSON.stringify(bet) });
   e.target.reset();
+  toast("Bet logged");
   loadBets();
 });
 
 /* ---------------- profile ---------------- */
 const LIST_FIELDS = ["sports", "books", "focus", "favorite_teams"];
 const NUM_FIELDS = ["bankroll", "unit_size", "kelly_fraction", "min_edge_pct"];
-async function loadProfile() {
-  const p = await api("/api/profile");
+async function loadProfileForm() {
+  profile = await api("/api/profile");
   const form = $("#profileForm");
-  for (const [k, v] of Object.entries(p)) {
+  for (const [k, v] of Object.entries(profile)) {
     const el = form.elements[k];
     if (el) el.value = Array.isArray(v) ? v.join(", ") : v ?? "";
   }
@@ -290,10 +435,16 @@ $("#profileForm").addEventListener("submit", async (e) => {
   for (const k of LIST_FIELDS) f[k] = f[k].split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   for (const k of NUM_FIELDS) f[k] = Number(f[k]);
   f.favorite_teams = f.favorite_teams.map((s) => s.toUpperCase());
-  await api("/api/profile", { method: "PUT", body: JSON.stringify(f) });
-  $("#profileSaved").hidden = false;
-  setTimeout(() => ($("#profileSaved").hidden = true), 1500);
+  profile = await api("/api/profile", { method: "PUT", body: JSON.stringify(f) });
+  renderGreeting();
+  toast("Profile saved");
 });
 
+/* ---------------- boot ---------------- */
+(async () => {
+  try { profile = await api("/api/profile"); } catch { profile = {}; }
+  renderGreeting();
+  loadSlate().catch(() => ($("#slate").hidden = true));
+})();
 loadStatus();
 loadHistory();

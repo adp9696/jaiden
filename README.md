@@ -51,9 +51,8 @@ uvicorn jaiden.web.app:app --port 8000
 
 ### Pages
 
-- **Chat**: ask anything. Tool activity appears as chips while Jaiden researches; answers come as Edge Cards.
-- **Trend Lab**: run any situational trend, or scan the upcoming slate, directly. This runs without the AI, so it costs no tokens.
-- **My Bets**: log and settle bets; see ROI, CLV and exposure.
+- **Chat**: ask anything, including any situational trend ("how do NFL road dogs off a bye do ATS?") or a scan of the upcoming slate. The start screen shows today's games (from ESPN, no Odds API credits); click one to have Jaiden break it down. While Jaiden works, each tool call appears in a numbered research trail, and EV / CLV / p-values in answers are highlighted.
+- **My Bets**: log and settle bets; see profit, ROI, CLV, exposure and a profit-over-time chart.
 - **Profile**: books, bankroll, unit size, Kelly fraction, focus and notes.
 
 ## Notes and limits
