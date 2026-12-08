@@ -185,8 +185,9 @@ function addMessage(role, text) {
     el.innerHTML = `<div class="bubble">${esc(text)}</div>`;
   } else {
     el.innerHTML = `<div class="avatar" aria-hidden="true">J</div><div class="body">
-      <details class="trail" hidden><summary><span class="ring"></span><span class="tick">${ICON.check}</span><span class="t">Researching</span><span class="count"></span>${ICON.chev}</summary><ol class="steps"></ol></details>
+      <details class="trail" hidden><summary><span class="tick">${ICON.check}</span><span class="t"></span>${ICON.chev}</summary><ol class="steps"></ol></details>
       <div class="bubble"></div>
+      <div class="working" hidden aria-live="polite"><span class="orb" aria-hidden="true"></span><span class="phrase"></span><span class="where"></span></div>
       <div class="msg-actions"><button type="button" class="copy">${ICON.copy}Copy</button></div></div>`;
     el.raw = text || "";
     const bubble = $(".bubble", el);
@@ -243,7 +244,47 @@ input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey)
 $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(input.value); });
 $("#stop").addEventListener("click", () => chatId && fetch(`/api/chats/${chatId}/interrupt`, { method: "POST" }));
 
-const THINKING = `<p class="thinking"><span class="dots"><i></i><i></i><i></i></span>Researching</p>`;
+/* While Jaiden works: one compact line with a rotating status, not a live checklist. */
+const QUIPS = [
+  "Interrogating the closing line",
+  "Removing the vig, gently",
+  "Asking the sharp books what they really think",
+  "Reading box scores so you don't have to",
+  "Fading recency bias",
+  "Running the numbers. Then running them again",
+  "Ignoring a guy online with a 'lock of the century'",
+  "Talking myself out of a 12-leg parlay",
+  "Checking which way the wind is blowing",
+  "Separating signal from noise",
+  "Doing the math the books hope you skip",
+  "Looking for steam",
+  "Consulting 20 years of closing lines",
+  "Pretending a 3-game sample means nothing",
+  "Sharpening pencils",
+  "Checking who's actually playing tonight",
+  "Squinting at the injury report",
+  "Converting vibes into probabilities",
+];
+const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function stepLabel(ev) {
+  if (/\/mnt\/memory/.test(ev.detail || "")) return { label: "Recalling what I know about you", detail: "" };
+  return { label: ev.label, detail: ev.detail || "" };
+}
+function startWorking(el) {
+  const box = $(".working", el), phrase = $(".phrase", box);
+  const order = shuffle(QUIPS);
+  let k = 0;
+  phrase.textContent = `${order[k++]}…`;
+  box.hidden = false;
+  const timer = setInterval(() => {
+    phrase.classList.add("out");
+    setTimeout(() => { phrase.textContent = `${order[k++ % order.length]}…`; phrase.classList.remove("out"); }, 180);
+  }, 2800);
+  return {
+    step: (n, label) => { $(".where", box).textContent = `Step ${n} · ${label}`; },
+    stop: () => { clearInterval(timer); box.hidden = true; },
+  };
+}
 
 async function send(text) {
   text = (text || "").trim();
@@ -253,22 +294,15 @@ async function send(text) {
   $("#send").disabled = true; $("#stop").hidden = false;
   addMessage("user", text);
   const el = addMessage("assistant", "");
+  el.classList.add("busy");
   const trail = $(".trail", el), steps = $(".steps", trail), bubble = $(".bubble", el);
-  let userToggled = false, autoClosed = false;
-  $("summary", trail).addEventListener("click", () => { userToggled = true; });
-  const setCount = () => {
-    const n = steps.children.length;
-    $(".count", trail).textContent = n ? `${n} step${n === 1 ? "" : "s"}` : "";
-  };
-  bubble.innerHTML = THINKING;
+  const working = startWorking(el);
   const parts = new Map(); // message id -> text
   const render = () => {
     const raw = [...parts.values()].join("\n\n");
     el.raw = raw;
-    if (!raw.trim()) { bubble.innerHTML = THINKING; return; }
-    bubble.innerHTML = md(raw);
+    bubble.innerHTML = raw.trim() ? md(raw) : "";
     enhance(bubble);
-    if (!autoClosed && !userToggled && trail.open) { trail.open = false; autoClosed = true; }
   };
 
   try {
@@ -291,15 +325,15 @@ async function send(text) {
         else if (ev.type === "delta") { parts.set(ev.id, (parts.get(ev.id) || "") + ev.text); render(); }
         else if (ev.type === "message") { parts.set(ev.id, ev.text); render(); }
         else if (ev.type === "tool_start") {
-          if (trail.hidden) { trail.hidden = false; trail.open = !autoClosed; }
+          const { label, detail } = stepLabel(ev);
           const li = document.createElement("li");
           li.className = "step"; li.dataset.id = ev.id;
-          li.innerHTML = `<span class="no">${steps.children.length + 1}</span><span class="lbl">${esc(ev.label)}${ev.detail ? `<small>${esc(ev.detail)}</small>` : ""}</span><span class="st run"></span>`;
+          li.innerHTML = `<span class="no">${steps.children.length + 1}</span><span class="lbl">${esc(label)}${detail ? `<small>${esc(detail)}</small>` : ""}</span><span class="st"></span>`;
           steps.append(li);
-          setCount();
+          working.step(steps.children.length, label);
         } else if (ev.type === "tool_end") {
           const li = steps.querySelector(`[data-id="${CSS.escape(ev.id)}"]`);
-          if (li) { li.classList.add(ev.error ? "err" : "done"); const st = $(".st", li); st.classList.remove("run"); st.innerHTML = ev.error ? ICON.x : ICON.check; }
+          if (li) { li.classList.add(ev.error ? "err" : "done"); $(".st", li).innerHTML = ev.error ? ICON.x : ICON.check; }
         } else if (ev.type === "error") {
           bubble.insertAdjacentHTML("beforeend", `<p class="error">${esc(ev.message)}</p>`);
         }
@@ -310,11 +344,15 @@ async function send(text) {
     if (!parts.size) bubble.innerHTML = "";
     bubble.insertAdjacentHTML("beforeend", `<p class="error">${esc(err.message)}</p>`);
   } finally {
-    $$(".st.run", steps).forEach((st) => { st.classList.remove("run"); st.innerHTML = ICON.check; st.parentElement.classList.add("done"); });
+    working.stop();
+    el.classList.remove("busy");
+    $$(".step:not(.done):not(.err) .st", steps).forEach((st) => { st.innerHTML = ICON.check; st.parentElement.classList.add("done"); });
     const n = steps.children.length;
-    trail.classList.add("done");
-    $(".t", trail).textContent = `Researched with ${n} tool${n === 1 ? "" : "s"}`;
-    $(".count", trail).textContent = "";
+    if (n) {
+      trail.hidden = false;
+      trail.open = false;
+      $(".t", trail).textContent = `Researched with ${n} tool${n === 1 ? "" : "s"}`;
+    }
     if (!parts.size && !$(".error", bubble)) bubble.innerHTML = `<p class="error">No response.</p>`;
     busy = false; $("#send").disabled = false; $("#stop").hidden = true;
     loadStatus();

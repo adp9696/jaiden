@@ -202,35 +202,45 @@ main { position: relative; overflow: hidden; display: flex; flex-direction: colu
 .pill.neg { background: var(--bad-soft); color: var(--bad); }
 .pill.neu { background: var(--neutral-soft); color: var(--text-2); }
 
-/* research trail */
-.trail { margin: 0 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-sm); max-width: 560px; }
+/* finished research: a quiet, closed list of what Jaiden did */
+.trail { margin: 0 0 10px; width: fit-content; max-width: 100%; }
 .trail[hidden] { display: none; }
-.trail summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--text-2); cursor: pointer; user-select: none; }
+.trail summary { list-style: none; display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  color: var(--text-3); cursor: pointer; user-select: none; border: 1px solid var(--border); transition: color .15s, border-color .15s; }
+.trail summary:hover { color: var(--text-2); border-color: var(--text-3); }
 .trail summary::-webkit-details-marker { display: none; }
-.trail summary .chev { margin-left: auto; width: 14px; height: 14px; transition: transform .2s; color: var(--text-3); }
+.trail summary .chev { width: 13px; height: 13px; transition: transform .2s; }
 .trail[open] summary .chev { transform: rotate(180deg); }
-.trail summary .count { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); font-weight: 500; }
-.trail .ring { width: 14px; height: 14px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
-.trail.done .ring { display: none; }
-.trail .tick { display: none; width: 14px; height: 14px; color: var(--good); }
-.trail.done .tick { display: block; }
-.steps { list-style: none; margin: 0; padding: 0 12px 10px; display: flex; flex-direction: column; gap: 2px; }
-.step { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; font-size: 13px; padding: 4px 0; animation: rise .25s var(--ease) both; }
+.trail .tick { color: var(--good); display: inline-flex; }
+.trail .tick svg { width: 13px; height: 13px; }
+.trail[open] .steps { margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: 8px 12px; max-width: 640px; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.step { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
 .step .no { font-family: var(--mono); font-size: 11px; color: var(--text-3); text-align: right; }
 .step .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step .lbl small { color: var(--text-3); margin-left: 6px; }
-.step .st { width: 14px; height: 14px; }
-.step .st.run { border: 2px solid var(--text-3); border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.step .st { width: 14px; height: 14px; display: inline-flex; }
+.step .st svg { width: 14px; height: 14px; }
 .step.done .st { color: var(--good); }
 .step.err .st { color: var(--bad); }
-@keyframes spin { to { transform: rotate(360deg); } }
 
-.thinking { display: inline-flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 14px; }
-.dots { display: inline-flex; gap: 4px; }
-.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: bounce 1.2s infinite ease-in-out; }
-.dots i:nth-child(2) { animation-delay: .15s; }
-.dots i:nth-child(3) { animation-delay: .3s; }
-@keyframes bounce { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+/* live status while Jaiden works */
+.working { display: flex; align-items: center; gap: 10px; min-height: 28px; font-size: 14.5px; margin-top: 2px; min-width: 0; }
+.working[hidden] { display: none; }
+.orb { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-right-color: var(--accent);
+  animation: spin .9s linear infinite; }
+.phrase { flex: none; font-weight: 500; transition: opacity .18s, transform .18s var(--ease);
+  background: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 35%, var(--text) 50%, var(--text-2) 65%, var(--text-2) 100%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.2s linear infinite; }
+.phrase.out { opacity: 0; transform: translateY(-3px); }
+.where { font-size: 12.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.where:not(:empty)::before { content: "·"; margin-right: 10px; }
+.bubble:empty { display: none; }
+.msg.busy .msg-actions { display: none; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 760px) { .where { display: none; } }
+
 .error { color: var(--bad); }
 .msg-actions { display: flex; gap: 4px; margin-top: 6px; opacity: 0; transition: opacity .15s; }
 .msg.assistant:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
