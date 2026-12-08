@@ -227,14 +227,24 @@ main { position: relative; overflow: hidden; display: flex; flex-direction: colu
 /* live status while Jaiden works */
 .working { display: flex; align-items: center; gap: 10px; min-height: 28px; font-size: 14.5px; margin-top: 2px; min-width: 0; }
 .working[hidden] { display: none; }
-.orb { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-right-color: var(--accent);
-  animation: spin .9s linear infinite; }
-.phrase { flex: none; font-weight: 500; transition: opacity .18s, transform .18s var(--ease);
+/* spinner: a smooth arc that grows and shrinks while it turns */
+.orb { width: 16px; height: 16px; flex: none; animation: spin 1.4s linear infinite; }
+.orb circle { fill: none; stroke-width: 2.6; }
+.orb-track { stroke: color-mix(in oklab, var(--accent) 22%, transparent); }
+.orb-arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 1 60; stroke-dashoffset: 0; transform-origin: center;
+  animation: arc 1.4s ease-in-out infinite; }
+@keyframes arc {
+  0% { stroke-dasharray: 1 60; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 34 60; stroke-dashoffset: -10; }
+  100% { stroke-dasharray: 1 60; stroke-dashoffset: -56; }
+}
+.phrase { flex: none; font-weight: 500; transition: opacity .22s, transform .22s var(--ease), filter .22s;
   background: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 35%, var(--text) 50%, var(--text-2) 65%, var(--text-2) 100%);
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2.2s linear infinite; }
-.phrase.out { opacity: 0; transform: translateY(-3px); }
+.phrase.out { opacity: 0; transform: translateY(-4px); filter: blur(2px); }
 .where { font-size: 12.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .where:not(:empty)::before { content: "·"; margin-right: 10px; }
+.where { transition: opacity .2s; }
 .bubble:empty { display: none; }
 .msg.busy .msg-actions { display: none; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
@@ -351,4 +361,8 @@ table.bets select { padding: 4px 8px; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb { animation: spin 1.4s linear infinite !important; }
+  .orb-arc { animation: arc 1.4s ease-in-out infinite !important; }
 }

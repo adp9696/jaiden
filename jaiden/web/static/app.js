@@ -187,7 +187,7 @@ function addMessage(role, text) {
     el.innerHTML = `<div class="avatar" aria-hidden="true">J</div><div class="body">
       <details class="trail" hidden><summary><span class="tick">${ICON.check}</span><span class="t"></span>${ICON.chev}</summary><ol class="steps"></ol></details>
       <div class="bubble"></div>
-      <div class="working" hidden aria-live="polite"><span class="orb" aria-hidden="true"></span><span class="phrase"></span><span class="where"></span></div>
+      <div class="working" hidden aria-live="polite"><svg class="orb" viewBox="0 0 24 24" aria-hidden="true"><circle class="orb-track" cx="12" cy="12" r="9"/><circle class="orb-arc" cx="12" cy="12" r="9"/></svg><span class="phrase"></span><span class="where"></span></div>
       <div class="msg-actions"><button type="button" class="copy">${ICON.copy}Copy</button></div></div>`;
     el.raw = text || "";
     const bubble = $(".bubble", el);
@@ -270,19 +270,30 @@ function stepLabel(ev) {
   if (/\/mnt\/memory/.test(ev.detail || "")) return { label: "Recalling what I know about you", detail: "" };
   return { label: ev.label, detail: ev.detail || "" };
 }
+// One shuffled deck shared across messages: no repeats until every line has been shown,
+// and a new deck never starts with the line that was just on screen.
+let quipDeck = [], lastQuip = "";
+function nextQuip() {
+  if (!quipDeck.length) {
+    quipDeck = shuffle(QUIPS);
+    if (quipDeck[quipDeck.length - 1] === lastQuip) quipDeck.unshift(quipDeck.pop());
+  }
+  return (lastQuip = quipDeck.pop());
+}
 function startWorking(el) {
   const box = $(".working", el), phrase = $(".phrase", box);
-  const order = shuffle(QUIPS);
-  let k = 0;
-  phrase.textContent = `${order[k++]}…`;
-  box.hidden = false;
-  const timer = setInterval(() => {
+  let timer;
+  const swap = () => {
     phrase.classList.add("out");
-    setTimeout(() => { phrase.textContent = `${order[k++ % order.length]}…`; phrase.classList.remove("out"); }, 180);
-  }, 2800);
+    setTimeout(() => { phrase.textContent = `${nextQuip()}…`; phrase.classList.remove("out"); }, 220);
+    timer = setTimeout(swap, 2200 + Math.random() * 2000);  // 2.2 to 4.2 s, never a fixed beat
+  };
+  phrase.textContent = `${nextQuip()}…`;
+  box.hidden = false;
+  timer = setTimeout(swap, 2200 + Math.random() * 2000);
   return {
-    step: (n, label) => { $(".where", box).textContent = `Step ${n} · ${label}`; },
-    stop: () => { clearInterval(timer); box.hidden = true; },
+    step: (n, label) => { $(".where", box).textContent = label.charAt(0).toLowerCase() + label.slice(1); },
+    stop: () => { clearTimeout(timer); box.hidden = true; },
   };
 }
 
