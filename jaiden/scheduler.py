@@ -15,7 +15,7 @@ from jaiden.data import cache, odds_api
 from jaiden.store import db
 
 log = logging.getLogger("jaiden.scheduler")
-SNAPSHOT_MARKETS = {"nfl": "spreads,totals", "nba": "spreads,totals", "mlb": "h2h,totals"}
+SNAPSHOT_MARKETS = {"nfl": "spreads,totals", "nba": "spreads,totals", "mlb": "h2h,totals", "nhl": "h2h,totals"}
 
 
 def within_budget(cost: int = 2, now: datetime | None = None) -> bool:
@@ -66,6 +66,19 @@ def run_cycle(horizon_hours: int = 30) -> dict[str, int]:
     return out
 
 
+def backfill_lines() -> dict[str, int]:
+    """Nightly: fill in historical closing lines for ESPN-based sports (free; ESPN only)."""
+    from jaiden.data import history
+
+    out = {}
+    for sport in ("nba", "nhl", "mlb"):
+        try:
+            out[sport] = history.backfill_lines(sport)
+        except Exception as e:  # pragma: no cover - logged for the operator
+            log.warning("line backfill failed for %s: %s", sport, e)
+    return out
+
+
 def backup_db() -> str | None:
     """Copy the live database to a second file next to it (hosted version, nightly)."""
     target = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
@@ -81,11 +94,12 @@ def backup_db() -> str | None:
 def start():
     """Start the background scheduler (returns it, or None when there is nothing to schedule)."""
     snapshots = config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY
-    if not (snapshots or config.SAAS):
-        return None
     from apscheduler.schedulers.background import BackgroundScheduler
 
     sched = BackgroundScheduler(timezone="America/New_York")
+    # historical lines: a few batches overnight until every season is filled in, then it costs nothing
+    for hour in (2, 3, 5):
+        sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)
     if config.SAAS:
         sched.add_job(backup_db, "cron", hour=4, minute=17, id="db_backup", replace_existing=True)
     if not snapshots:

@@ -24,11 +24,12 @@ from scipy.stats import binomtest, norm
 
 from jaiden.analytics.odds_math import BREAKEVEN_110, american_to_decimal, implied_prob
 
-BLOWOUT = {"nfl": 14, "nba": 15, "mlb": 5}
+BLOWOUT = {"nfl": 14, "nba": 15, "mlb": 5, "nhl": 3}
 SPREAD_BUCKETS = {
     "nfl": [(0, 3, "0-2.5"), (3, 7, "3-6.5"), (7, 99, "7+")],
     "nba": [(0, 4.5, "0-4"), (4.5, 9, "4.5-8.5"), (9, 99, "9+")],
     "mlb": [],
+    "nhl": [],
 }
 ML_BUCKETS = [(-10000, -200, "heavy fav (-200 or shorter)"), (-200, -130, "fav (-199 to -130)"),
               (-130, 130, "near pick'em"), (130, 10000, "dog (+130 or longer)")]

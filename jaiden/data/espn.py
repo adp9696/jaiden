@@ -1,24 +1,32 @@
 """ESPN public JSON endpoints: scoreboards (with betting lines), historical results, injuries.
 
-ESPN's scoreboard carries a consensus spread / total / moneyline for most games, which lets
-Jaiden build multi-season ATS and O/U histories for the NBA and MLB for free.
+Results come from each team's season schedule (one call per team; ESPN no longer serves date-range
+scoreboards). ESPN dropped lines from finished games' scoreboards, so historical closing lines come from
+each game's summary "pickcenter", fetched once per game, kept forever, and backfilled a batch at a time.
 """
 from __future__ import annotations
 
+import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
 
+from jaiden import config
 from jaiden.data import cache, teams
+from jaiden.store import db
+
+log = logging.getLogger("jaiden.data")
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
-PATH = {"nfl": "football/nfl", "nba": "basketball/nba", "mlb": "baseball/mlb"}
+PATH = {"nfl": "football/nfl", "nba": "basketball/nba", "mlb": "baseball/mlb", "nhl": "hockey/nhl"}
 NATIONAL_TV = {"ESPN", "ABC", "TNT", "NBC", "Prime Video", "FOX", "CBS", "NBA TV", "Peacock", "FS1", "TBS", "Apple TV+", "Netflix"}
 # Approximate regular/post-season windows (month, day) by sport, keyed on ESPN season year.
 SEASON_WINDOW = {
     "nba": lambda y: (date(y - 1, 10, 15), date(y, 6, 25)),
+    "nhl": lambda y: (date(y - 1, 10, 1), date(y, 6, 30)),
     "mlb": lambda y: (date(y, 3, 15), date(y, 11, 5)),
     "nfl": lambda y: (date(y, 9, 1), date(y + 1, 2, 15)),
 }
@@ -29,6 +37,50 @@ def _num(x: Any) -> float | None:
         return float(x)
     except (TypeError, ValueError):
         return None
+
+
+def _score(c: dict[str, Any]) -> float | None:
+    sc = c.get("score")
+    return _num(sc.get("value") if isinstance(sc, dict) else sc)
+
+
+def parse_line(odds: dict[str, Any], sport: str, hcode: str | None, acode: str | None) -> dict[str, Any]:
+    """Home spread, total and moneylines from an ESPN odds / pickcenter entry.
+
+    ESPN's "details" reads "BOS -6.5" for spread sports but "VGK -125" (a moneyline) for hockey and
+    baseball, so in those sports only the "spread" field (the home run/puck line) is trusted.
+    """
+    odds = odds or {}
+    home_spread = None
+    details = (odds.get("details") or "").strip()
+    m = re.match(r"^\s*([A-Za-z.]+)\s+(-?\d+(?:\.\d+)?)\s*$", details)
+    home_ml = _num((odds.get("homeTeamOdds") or {}).get("moneyLine"))
+    away_ml = _num((odds.get("awayTeamOdds") or {}).get("moneyLine"))
+    if sport in config.ML_SPORTS:
+        sp = _num(odds.get("spread"))
+        home_spread = sp if sp is not None and abs(sp) <= 3 else None
+        if m and abs(float(m.group(2))) >= 100:  # "VGK -125": the favourite's moneyline
+            fav = teams.resolve(sport, m.group(1)) or m.group(1).upper()
+            if fav == hcode and home_ml is None:
+                home_ml = float(m.group(2))
+            elif fav == acode and away_ml is None:
+                away_ml = float(m.group(2))
+    else:
+        if m:
+            fav = teams.resolve(sport, m.group(1)) or m.group(1).upper()
+            val = abs(float(m.group(2)))
+            home_spread = -val if fav == hcode else val if fav == acode else None
+        elif details.upper() in ("EVEN", "PK", "PICK"):
+            home_spread = 0.0
+        if home_spread is None and _num(odds.get("spread")) is not None:
+            home_spread = _num(odds.get("spread"))
+    return {
+        "home_spread": home_spread,
+        "total_line": _num(odds.get("overUnder")),
+        "home_ml": home_ml,
+        "away_ml": away_ml,
+        "odds_provider": (odds.get("provider") or {}).get("name"),
+    }
 
 
 def parse_event(ev: dict[str, Any], sport: str) -> dict[str, Any] | None:
@@ -43,39 +95,27 @@ def parse_event(ev: dict[str, Any], sport: str) -> dict[str, Any] | None:
     status = (comp.get("status") or ev.get("status") or {}).get("type", {})
     completed = bool(status.get("completed"))
     odds = (comp.get("odds") or [{}])[0] if comp.get("odds") else {}
-    home_spread = None
-    details = odds.get("details") or ""
-    m = re.match(r"^\s*([A-Za-z]+)\s+(-?\d+(?:\.\d+)?)\s*$", details)
-    if m:
-        fav = teams.resolve(sport, m.group(1)) or m.group(1).upper()
-        val = abs(float(m.group(2)))
-        home_spread = -val if fav == hcode else val if fav == acode else None
-    elif details.upper() in ("EVEN", "PK", "PICK"):
-        home_spread = 0.0
-    if home_spread is None and _num(odds.get("spread")) is not None:
-        home_spread = _num(odds.get("spread"))
+    line = parse_line(odds, sport, hcode, acode)
     nets = {n for b in comp.get("broadcasts") or [] for n in b.get("names", [])}
+    nets |= {(b.get("media") or {}).get("shortName") for b in comp.get("broadcasts") or [] if b.get("media")}
+    nets.discard(None)
     venue = comp.get("venue") or {}
     return {
         "game_id": f"espn_{ev.get('id')}",
         "espn_id": ev.get("id"),
         "sport": sport,
         "season": (ev.get("season") or {}).get("year"),
-        "season_type": (ev.get("season") or {}).get("type"),
+        "season_type": (ev.get("season") or {}).get("type") or (ev.get("seasonType") or {}).get("type"),
         "date": ev.get("date"),
         "home": hcode, "away": acode,
         "home_name": home["team"].get("displayName"), "away_name": away["team"].get("displayName"),
-        "home_score": _num(home.get("score")) if completed else None,
-        "away_score": _num(away.get("score")) if completed else None,
+        "home_score": _score(home) if completed else None,
+        "away_score": _score(away) if completed else None,
         "home_record": next((r.get("summary") for r in home.get("records") or [] if r.get("type") == "total"), None),
         "away_record": next((r.get("summary") for r in away.get("records") or [] if r.get("type") == "total"), None),
         "status": status.get("description"),
         "completed": completed,
-        "home_spread": home_spread,
-        "total_line": _num(odds.get("overUnder")),
-        "home_ml": _num((odds.get("homeTeamOdds") or {}).get("moneyLine")),
-        "away_ml": _num((odds.get("awayTeamOdds") or {}).get("moneyLine")),
-        "odds_provider": (odds.get("provider") or {}).get("name"),
+        **line,
         "national_tv": bool(nets & NATIONAL_TV),
         "broadcasts": sorted(nets),
         "venue": venue.get("fullName"),
@@ -83,8 +123,8 @@ def parse_event(ev: dict[str, Any], sport: str) -> dict[str, Any] | None:
         "neutral": bool(comp.get("neutralSite")),
         "probables": [
             {"team": teams.resolve(sport, c["team"].get("abbreviation")),
-             "pitcher": p.get("athlete", {}).get("displayName"),
-             "stat_line": p.get("statistics") and ", ".join(f"{s.get('abbreviation')} {s.get('displayValue')}" for s in p["statistics"])}
+             "goalie" if sport == "nhl" else "pitcher": p.get("athlete", {}).get("displayName"),
+             "stat_line": ", ".join(f"{s.get('abbreviation')} {s.get('displayValue')}" for s in p.get("statistics") or []) or None}
             for c in cs for p in c.get("probables") or []
         ],
     }
@@ -99,32 +139,83 @@ def scoreboard(sport: str, day: date | str | None = None) -> list[dict[str, Any]
     return [e for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
 
 
-def _range(sport: str, start: date, end: date) -> list[dict[str, Any]]:
-    today = datetime.now(timezone.utc).date()
-    ttl = cache.TTL_FOREVER if end < today - timedelta(days=2) else cache.TTL_GAMELOG
-    data = cache.get_json(f"{BASE}/{PATH[sport]}/scoreboard",
-                          params={"dates": f"{start:%Y%m%d}-{end:%Y%m%d}", "limit": 1000}, ttl=ttl)
+def team_ids(sport: str) -> list[str]:
+    data = cache.get_json(f"{BASE}/{PATH[sport]}/teams", params={"limit": 50}, ttl=cache.TTL_HISTORY)
+    return [t["team"]["id"] for lg in (data.get("sports") or [{}])[0].get("leagues", [])
+            for t in lg.get("teams", []) if t.get("team", {}).get("id")]
+
+
+def _team_schedule(sport: str, team_id: str, season: int, season_type: int, ttl: float) -> list[dict[str, Any]]:
+    try:
+        data = cache.get_json(f"{BASE}/{PATH[sport]}/teams/{team_id}/schedule",
+                              params={"season": season, "seasontype": season_type}, ttl=ttl)
+    except cache.SourceError:
+        return []
     return [e for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
 
 
 def season_games(sport: str, season: int) -> list[dict[str, Any]]:
-    """All games for an ESPN season year, fetched month by month (cached permanently once final)."""
+    """All games for an ESPN season year from every team's schedule (cached permanently once final)."""
     start, end = SEASON_WINDOW[sport](season)
-    end = min(end, datetime.now(timezone.utc).date() + timedelta(days=7))
-    out: list[dict[str, Any]] = []
-    cur = start
-    while cur <= end:
-        nxt = min((cur.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1), end)
-        chunk = _range(sport, cur, nxt)
-        if not chunk and (nxt - cur).days > 0:
-            # some ESPN deployments ignore date ranges: fall back to daily pulls
-            d = cur
-            while d <= nxt:
-                chunk.extend(scoreboard(sport, d))
-                d += timedelta(days=1)
-        out.extend(chunk)
-        cur = nxt + timedelta(days=1)
+    today = datetime.now(timezone.utc).date()
+    ttl = cache.TTL_FOREVER if end < today - timedelta(days=2) else cache.TTL_GAMELOG
+    jobs = [(t, st) for t in team_ids(sport) for st in (2, 3)]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        chunks = list(ex.map(lambda j: _team_schedule(sport, j[0], season, j[1], ttl), jobs))
+    seen: dict[str, dict[str, Any]] = {}
+    horizon = (today + timedelta(days=7)).isoformat()
+    for ch in chunks:
+        for e in ch:
+            if (e.get("date") or "")[:10] <= horizon:
+                seen.setdefault(e["game_id"], e)
+    out = list(seen.values())
+    if not out:
+        raise cache.SourceError(f"ESPN returned no {sport.upper()} schedule for the {season} season")
     return out
+
+
+# ---------------------------------------------------------------- historical lines (summary pickcenter)
+def _line_key(sport: str, espn_id: str) -> str:
+    return f"espnline:{sport}:{espn_id}"
+
+
+def game_line(sport: str, espn_id: str, home: str | None = None, away: str | None = None) -> dict[str, Any]:
+    """Closing-ish line for one finished game from ESPN's summary pickcenter (stored forever)."""
+    key = _line_key(sport, espn_id)
+    hit = db.cache_get(key)
+    if hit is not None:
+        return hit
+    data = cache.get_json(f"{BASE}/{PATH[sport]}/summary", params={"event": espn_id}, ttl=0)
+    picks = data.get("pickcenter") or data.get("odds") or []
+    line = parse_line(picks[0], sport, home, away) if picks else {}
+    line = {k: v for k, v in line.items() if v is not None}
+    db.cache_set(key, line, cache.TTL_FOREVER)
+    return line
+
+
+def cached_lines(sport: str, espn_ids: list[str]) -> dict[str, dict[str, Any]]:
+    got = db.cache_get_many([_line_key(sport, i) for i in espn_ids])
+    return {i: got[_line_key(sport, i)] for i in espn_ids if _line_key(sport, i) in got}
+
+
+def backfill_lines(sport: str, games: list[tuple[str, str, str]], limit: int, workers: int = 8) -> int:
+    """Fetch lines for up to `limit` finished games (espn_id, home, away) that have none stored yet."""
+    have = cached_lines(sport, [g[0] for g in games])
+    todo = [g for g in games if g[0] not in have][:limit]
+    if not todo:
+        return 0
+
+    def one(g: tuple[str, str, str]) -> bool:
+        try:
+            game_line(sport, *g)
+            return True
+        except cache.SourceError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        done = sum(ex.map(one, todo))
+    log.info("backfilled %s %s game lines (%s requested)", done, sport, len(todo))
+    return done
 
 
 def history(sport: str, seasons: list[int]) -> pd.DataFrame:
@@ -132,7 +223,24 @@ def history(sport: str, seasons: list[int]) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
     for s in seasons:
         rows.extend(season_games(sport, s))
+    attach_lines(rows, sport)
     return to_games_frame(rows, sport)
+
+
+# Finished games whose lines are fetched inline when a history is built (the scheduler does the rest).
+INLINE_BACKFILL = 120
+
+
+def attach_lines(rows: list[dict[str, Any]], sport: str, inline: int = INLINE_BACKFILL) -> None:
+    done = sorted((r for r in rows if r.get("completed") and r.get("espn_id")), key=lambda r: r.get("date") or "",
+                  reverse=True)
+    if inline:
+        backfill_lines(sport, [(r["espn_id"], r["home"], r["away"]) for r in done], inline)
+    lines = cached_lines(sport, [r["espn_id"] for r in done])
+    for r in done:
+        for k, v in (lines.get(r["espn_id"]) or {}).items():
+            if r.get(k) is None:
+                r[k] = v
 
 
 def to_games_frame(rows: list[dict[str, Any]], sport: str) -> pd.DataFrame:
@@ -197,7 +305,7 @@ def _as_date(d: date | str) -> date:
 def current_season(sport: str, today: date | None = None) -> int:
     """ESPN season year for today's date."""
     d = today or datetime.now(timezone.utc).date()
-    if sport == "nba":
+    if sport in ("nba", "nhl"):
         return d.year + 1 if d.month >= 8 else d.year
     if sport == "nfl":
         return d.year if d.month >= 8 else d.year - 1

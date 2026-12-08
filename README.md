@@ -1,6 +1,6 @@
 # Jaiden: sports betting research agent
 
-Jaiden is an AI research analyst for **NFL, NBA and MLB** betting. It runs on Claude Managed Agents
+Jaiden is an AI research analyst for **NFL, NBA, MLB and NHL** betting. It runs on Claude Managed Agents
 (Claude Opus 5.5 and Claude Sonnet 5.5) with 17 custom research tools that run on your server, plus web search for news.
 
 It runs two ways:
@@ -27,9 +27,10 @@ What Jaiden does that a general chatbot can't:
 | Source | Used for |
 |---|---|
 | [nflverse](https://github.com/nflverse/nflverse-data) | NFL results since 1999 with closing spread/total/moneyline, rest, weather, referees; weekly player stats and EPA |
-| ESPN public JSON | NBA/MLB scores and consensus lines (multi-season ATS/O-U history), injuries, schedules |
+| ESPN public JSON | NBA/MLB/NHL results (team schedules), DraftKings lines per game (multi-season ATS/O-U history), injuries, schedules, NHL probable goalies |
 | stats.nba.com (`nba_api`) | NBA player game logs; team pace and offensive/defensive ratings |
 | MLB Stats API | MLB player game logs, probable pitchers, pitcher profiles, game-day weather |
+| NHL API (`api-web.nhle.com`) | NHL skater and goalie game logs, standings and recent form, each game's goalie comparison |
 | [The Odds API](https://the-odds-api.com) (free key, 500 credits/month) | Live odds and player props across US books and Pinnacle |
 | Open-Meteo | Game-time wind, temperature and precipitation |
 
@@ -66,7 +67,8 @@ uvicorn jaiden.web.app:app --port 8000
 - **Odds API budget**: a full-slate odds call costs 1 credit per market. The snapshot scheduler (3×/day per sport with games soon, plus mid-week NFL snapshots) uses 2 credits per snapshot and backs off when usage gets ahead of `JAIDEN_MONTHLY_ODDS_BUDGET`. Set `JAIDEN_SNAPSHOTS=0` to turn it off.
 - **stats.nba.com** often blocks cloud and datacenter IP addresses. NBA player game logs then fall back to ESPN's athlete game logs automatically (Jaiden skips stats.nba.com for 30 minutes after a failure). Team pace and ratings still come from stats.nba.com only.
 - **Data source errors** are logged with the URL and HTTP status (`jaiden.data` and `jaiden.tools` loggers), so check the server log, or Render's Logs tab, when a tool reports an error.
-- **NBA/MLB trend history** is built from ESPN scoreboards on first use: about 9 requests per season, cached permanently after that. Your own pre-game odds snapshots take priority as closing lines.
+- **NBA/MLB/NHL trend history** is built from ESPN team schedules on first use (about 60 requests per season, cached permanently once a season is over). ESPN no longer puts lines on finished games' scoreboards, so each game's line comes from its ESPN game page: the most recent 120 games are fetched when a history is first built, and a nightly job (2, 3 and 5 am Eastern, up to 1,500 games per sport per run) fills in the rest over the first few nights. Until then, older games count toward straight-up records but not ATS/O-U ones. Your own pre-game odds snapshots take priority as closing lines.
+- **NHL** is treated like MLB: moneyline first, with the ±1.5 puck line. Goalie saves props use starts only. In hosted mode, each NHL odds snapshot costs 4 credits (2 markets × 20 books).
 - **Statistical honesty is deliberate.** The scanner tests many hypotheses, so most raw "trends" are noise. Angles that don't survive correction appear as "exploratory leans", never as recommendations.
 - **Managed Agents** is in beta. It bills session runtime on top of tokens and keeps session history until it is deleted.
 
@@ -131,7 +133,7 @@ message to Jaiden. Plan prices and limits live in `jaiden/plans.py`; the real pr
 ```
 jaiden/agent/       prompt.md (system prompt), definition.py (agent + environment), runner.py (session event loop)
 jaiden/tools/       registry + research tools (sports.py) + personal tools (account.py)
-jaiden/data/        nfl, nba, mlb, espn, odds_api, weather, history, teams, cache
+jaiden/data/        nfl, nba, mlb, nhl, espn, odds_api, weather, history, teams, cache
 jaiden/analytics/   odds_math, market (devig/EV), trends, props, scanner
 jaiden/store/db.py  SQLite: profile, bets, odds snapshots, chats, cache, users, usage
 jaiden/auth.py      accounts: passwords, sessions, CSRF checks, rate limits, reset emails (hosted mode)

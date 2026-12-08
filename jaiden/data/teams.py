@@ -80,8 +80,31 @@ MLB = {
 MLB_ALIASES = {"OAK": "ATH", "CWS": "CHW", "WAS": "WSH", "WSN": "WSH", "SDP": "SD", "SFG": "SF", "TBR": "TB",
                "KCR": "KC", "AZ": "ARI", "OAKLAND ATHLETICS": "ATH", "LAA ANGELS": "LAA"}
 
-TEAMS = {"nfl": NFL, "nba": NBA, "mlb": MLB}
-ALIASES = {"nfl": NFL_LEGACY, "nba": NBA_ALIASES, "mlb": MLB_ALIASES}
+NHL = {
+    "ANA": ("Anaheim Ducks", 33.8078, -117.8765, "dome"), "BOS": ("Boston Bruins", 42.3662, -71.0621, "dome"),
+    "BUF": ("Buffalo Sabres", 42.8750, -78.8764, "dome"), "CAR": ("Carolina Hurricanes", 35.8033, -78.7220, "dome"),
+    "CBJ": ("Columbus Blue Jackets", 39.9693, -83.0061, "dome"), "CGY": ("Calgary Flames", 51.0374, -114.0519, "dome"),
+    "CHI": ("Chicago Blackhawks", 41.8807, -87.6742, "dome"), "COL": ("Colorado Avalanche", 39.7487, -105.0077, "dome"),
+    "DAL": ("Dallas Stars", 32.7905, -96.8103, "dome"), "DET": ("Detroit Red Wings", 42.3411, -83.0553, "dome"),
+    "EDM": ("Edmonton Oilers", 53.5469, -113.4979, "dome"), "FLA": ("Florida Panthers", 26.1584, -80.3256, "dome"),
+    "LA": ("Los Angeles Kings", 34.0430, -118.2673, "dome"), "MIN": ("Minnesota Wild", 44.9448, -93.1010, "dome"),
+    "MTL": ("Montreal Canadiens", 45.4961, -73.5693, "dome"), "NJ": ("New Jersey Devils", 40.7334, -74.1712, "dome"),
+    "NSH": ("Nashville Predators", 36.1592, -86.7785, "dome"), "NYI": ("New York Islanders", 40.7123, -73.7270, "dome"),
+    "NYR": ("New York Rangers", 40.7505, -73.9934, "dome"), "OTT": ("Ottawa Senators", 45.2969, -75.9272, "dome"),
+    "PHI": ("Philadelphia Flyers", 39.9012, -75.1720, "dome"), "PIT": ("Pittsburgh Penguins", 40.4394, -79.9893, "dome"),
+    "SEA": ("Seattle Kraken", 47.6221, -122.3540, "dome"), "SJ": ("San Jose Sharks", 37.3327, -121.9012, "dome"),
+    "STL": ("St. Louis Blues", 38.6268, -90.2026, "dome"), "TB": ("Tampa Bay Lightning", 27.9427, -82.4519, "dome"),
+    "TOR": ("Toronto Maple Leafs", 43.6435, -79.3791, "dome"), "UTAH": ("Utah Mammoth", 40.7683, -111.9011, "dome"),
+    "VAN": ("Vancouver Canucks", 49.2778, -123.1089, "dome"), "VGK": ("Vegas Golden Knights", 36.1029, -115.1784, "dome"),
+    "WPG": ("Winnipeg Jets", 49.8928, -97.1436, "dome"), "WSH": ("Washington Capitals", 38.8982, -77.0209, "dome"),
+}
+NHL_ALIASES = {"LAK": "LA", "L.A": "LA", "NJD": "NJ", "SJS": "SJ", "TBL": "TB", "T.B": "TB", "N.J": "NJ", "S.J": "SJ",
+               "UTA": "UTAH", "UTAH HOCKEY CLUB": "UTAH", "UTAH MAMMOTH": "UTAH", "MAMMOTH": "UTAH", "VEG": "VGK",
+               "WAS": "WSH", "MON": "MTL", "CLB": "CBJ", "CLS": "CBJ", "NAS": "NSH", "WIN": "WPG", "CAL": "CGY",
+               "MONTRÉAL CANADIENS": "MTL", "ST LOUIS BLUES": "STL", "ARI": "UTAH", "ARIZONA COYOTES": "UTAH"}
+
+TEAMS = {"nfl": NFL, "nba": NBA, "mlb": MLB, "nhl": NHL}
+ALIASES = {"nfl": NFL_LEGACY, "nba": NBA_ALIASES, "mlb": MLB_ALIASES, "nhl": NHL_ALIASES}
 
 
 def _norm(s: str) -> str:

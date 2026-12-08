@@ -8,11 +8,11 @@ import pandas as pd
 
 from jaiden import config
 from jaiden.analytics import market, props, scanner, trends
-from jaiden.data import cache, espn, history, mlb, nba, nfl, odds_api, teams, weather
+from jaiden.data import cache, espn, history, mlb, nba, nfl, nhl, odds_api, teams, weather
 from jaiden.store import db
 from jaiden.tools.registry import tool
 
-SPORT = {"type": "string", "enum": list(config.SPORTS), "description": "League: nfl, nba or mlb"}
+SPORT = {"type": "string", "enum": list(config.SPORTS), "description": "League: nfl, nba, mlb or nhl"}
 
 
 def _team(sport: str, name: str | None) -> str | None:
@@ -111,7 +111,7 @@ def line_movement(sport: str, team: str, market: str = "spreads", user_id: str =
     open_v, cur_v = float(series.iloc[0]), float(series.iloc[-1])
     move = cur_v - open_v
     flags = []
-    key_numbers = {"nfl": [3, 7, 10, 14], "nba": [5, 7], "mlb": []}.get(sport, [])
+    key_numbers = {"nfl": [3, 7, 10, 14], "nba": [5, 7]}.get(sport, [])
     if market == "spreads":
         for k in key_numbers:
             for kk in (k, -k):
@@ -120,7 +120,7 @@ def line_movement(sport: str, team: str, market: str = "spreads", user_id: str =
         diffs = series.diff().abs()
         if (diffs >= 1.5).any():
             flags.append("steam: 1.5+ point consensus jump between two snapshots")
-    if market == "totals" and abs(move) >= (2 if sport != "mlb" else 0.5):
+    if market == "totals" and abs(move) >= (0.5 if sport in config.ML_SPORTS else 2):
         flags.append(f"total moved {move:+.1f}")
     if market == "h2h" and abs(move) >= 20:
         flags.append(f"moneyline moved {move:+.0f} cents")
@@ -192,25 +192,27 @@ def find_edges(sport: str, markets: list[str] | None = None, min_ev_pct: float |
       "Historical betting records (ATS, over/under, moneyline or straight-up) for a team or the whole league under "
       "situational filters, with sample size, ROI at -110, binomial p-value against the 52.4% break-even, 95% "
       "confidence interval, chronological split-half stability, last-3-seasons record and a plain verdict. "
-      "NFL history goes back 20 seasons (nflverse closing lines); NBA/MLB use ESPN lines (6 seasons). "
+      "NFL history goes back 20 seasons (nflverse closing lines); NBA/MLB/NHL use ESPN results with DraftKings lines from ESPN's game pages (6 seasons; the oldest games may lack lines). MLB/NHL are moneyline sports: 'ats' becomes 'ml'. "
       "Filters: " + "; ".join(f"{k}: {v}" for k, v in trends.FILTER_DOCS.items()),
       {"sport": SPORT,
        "team": {"type": "string", "description": "Team name/code; omit for league-wide systems"},
        "bet_type": {"type": "string", "enum": ["ats", "ou", "ml", "su"], "description": "Default ats"},
        "side": {"type": "string", "enum": ["over", "under"], "description": "For bet_type ou (default over)"},
        "filters": {"type": "object", "description": "Situational filters (see tool description)"},
-       "seasons_back": {"type": "integer", "description": "How many seasons of history (default 20 NFL, 6 NBA/MLB)"},
+       "seasons_back": {"type": "integer", "description": "How many seasons of history (default 20 NFL, 6 NBA/MLB/NHL)"},
        "compare_league": {"type": "boolean", "description": "Also show the league-wide record in the same situation (default true when team given)"}},
       ["sport"])
 def team_trends(sport: str, team: str | None = None, bet_type: str = "ats", side: str = "over",
                 filters: dict[str, Any] | None = None, seasons_back: int | None = None,
                 compare_league: bool | None = None, user_id: str = "default") -> dict[str, Any]:
-    if sport == "mlb" and bet_type == "ats":
+    if sport in config.ML_SPORTS and bet_type == "ats":
         bet_type = "ml"
     g = history.games(sport, seasons_back)
-    t = trends.team_rows(g)
     filters = dict(filters or {})
     code = _team(sport, team) if team else None
+    if code:
+        g = history.ensure_team_lines(sport, g, [code], seasons_back=seasons_back)
+    t = trends.team_rows(g)
     base = trends.apply_filters(t, filters, sport)
     out: dict[str, Any] = {"sport": sport, "team": code or "league-wide", "filters": filters,
                            "seasons": f"{int(g['season'].min())}-{int(g['season'].max())}" if len(g) else None}
@@ -253,7 +255,7 @@ def scan_slate(sport: str, date: str | None = None, days: int | None = None, tea
     live_used = False
     if (use_live_odds is None and config.ODDS_API_KEY) or use_live_odds:
         try:
-            live = odds_api.odds(sport, "spreads,totals" if sport != "mlb" else "h2h,totals", books=_profile(user_id)["books"])
+            live = odds_api.odds(sport, "h2h,totals" if sport in config.ML_SPORTS else "spreads,totals", books=_profile(user_id)["books"])
             for e in live:
                 db.save_snapshots(odds_api.snapshot_rows(e))
             g = history.apply_live_lines(g, live)
@@ -284,7 +286,9 @@ def scan_slate(sport: str, date: str | None = None, days: int | None = None, tea
       {"sport": SPORT, "player": {"type": "string"},
        "stat": {"type": "string", "description": "NBA: points, rebounds, assists, threes, pra, points_rebounds, steals, blocks... "
                                                   "NFL: passing_yards, rushing_yards, receiving_yards, receptions, passing_tds, anytime_td... "
-                                                  "MLB: hits, total_bases, home_runs, rbis, strikeouts, pitcher_outs, earned_runs..."},
+                                                  "MLB: hits, total_bases, home_runs, rbis, strikeouts, pitcher_outs, earned_runs... "
+                                                  "NHL skaters: points, goals, assists, shots_on_goal, power_play_points, anytime_goal; "
+                                                  "NHL goalies: saves, goals_against (starts only)"},
        "line": {"type": "number", "description": "Prop line; if omitted Jaiden uses the market line (needs team) or the median"},
        "opponent": {"type": "string", "description": "Tonight's opponent for the vs-opponent split"},
        "team": {"type": "string", "description": "Player's team (or game) to pull the live prop market"},
@@ -297,6 +301,8 @@ def player_prop_analysis(sport: str, player: str, stat: str, line: float | None 
         log = nba.player_log(player, stat)
     elif sport == "nfl":
         log = nfl.player_log(player, stat)
+    elif sport == "nhl":
+        log = nhl.player_log(player, stat)
     else:
         log = mlb.player_log(player, stat)
     games = log["games"]
@@ -317,33 +323,44 @@ def player_prop_analysis(sport: str, player: str, stat: str, line: float | None 
                     if pairs:
                         p = pairs[0]
                         market_info = {"line": p["line"], "books": p["books"], "sides": p["sides"]}
+                        yes_no = p["line"] is None and any(s["selection"] in ("Yes", "No") for s in p["sides"])
+                        if yes_no:  # anytime goal / TD: "Yes" is the over 0.5, "No" (rarely offered) the under
+                            market_info["line"] = 0.5
+                            market_info["note"] = "Yes/No market: Yes = 1 or more, judged as over 0.5"
                         if line is None:
-                            line = p["line"]
+                            line = 0.5 if yes_no else p["line"]
                         if over_odds is None or under_odds is None:
                             for s in p["sides"]:
                                 best = max(s["prices"].values(), key=lambda x: 1 + (x / 100 if x > 0 else 100 / -x))
-                                if s["selection"] == "Over" and over_odds is None:
+                                if s["selection"] in ("Over", "Yes") and over_odds is None:
                                     over_odds = best
-                                if s["selection"] == "Under" and under_odds is None:
+                                if s["selection"] in ("Under", "No") and under_odds is None:
                                     under_odds = best
         except cache.SourceError as e:
             market_info = {"error": str(e)}
+    if line is None and stat.lower() in ("anytime_goal", "goal_scorer", "anytime_td"):
+        line = 0.5
     if line is None:
         line = float(pd.Series(vals).median()) + 0.5 if vals else 0.5
     opp_code = _team(sport, opponent) if opponent else None
     splits = {"home": [g["value"] for g in games if g.get("home")], "away": [g["value"] for g in games if g.get("home") is False]}
     if opp_code:
         splits[f"vs_{opp_code}"] = [g["value"] for g in games if g.get("opp") == opp_code]
-    mins = [g.get("minutes") for g in games] if sport == "nba" else None
+    mins = [g.get("minutes") for g in games] if sport in ("nba", "nhl") else None
     res = props.analyze_prop(vals, line, over_odds=over_odds, under_odds=under_odds, splits=splits, minutes=mins)
     res.update({"player": log["player"], "stat": log["stat"], "sport": sport,
                 "recent_games": games[-8:], "live_market": market_info,
-                "sources": [{"nba": "stats.nba.com (nba_api)", "nfl": "nflverse weekly stats", "mlb": "MLB Stats API"}[sport]]
+                "sources": [{"nba": "ESPN game logs" if log.get("source") == "espn" else "stats.nba.com (nba_api)", "nfl": "nflverse weekly stats",
+                             "mlb": "MLB Stats API", "nhl": "NHL.com game logs (api-web.nhle.com)"}[sport]]
                 + (["The Odds API"] if market_info else [])})
     return res
 
 
 # ------------------------------------------------------------------ context
+def _res(v: Any) -> str:
+    return "-" if v is None or (isinstance(v, float) and pd.isna(v)) or v == "" else str(v)
+
+
 def _find_game(sport: str, code: str) -> dict[str, Any] | None:
     if sport == "nfl":
         up = nfl.upcoming(days=10)
@@ -369,7 +386,8 @@ def _find_game(sport: str, code: str) -> dict[str, Any] | None:
 @tool("matchup_report",
       "Full pre-game research packet for a team's next game: lines, both teams' season SU/ATS/O-U records and splits, "
       "recent form, rest, head-to-head history with ATS results, efficiency (NFL EPA, NBA pace/ratings incl. last 10), "
-      "MLB probable pitchers, injuries for both sides, referee/QBs (NFL) and game-time weather for outdoor venues.",
+      "MLB probable pitchers, NHL standings form and both teams' goalies, injuries for both sides, referee/QBs (NFL) and "
+      "game-time weather for outdoor venues.",
       {"sport": SPORT, "team": {"type": "string", "description": "Either team in the game"}},
       ["sport", "team"])
 def matchup_report(sport: str, team: str, user_id: str = "default") -> dict[str, Any]:
@@ -379,25 +397,27 @@ def matchup_report(sport: str, team: str, user_id: str = "default") -> dict[str,
         return {"note": f"no upcoming {sport.upper()} game found for {code} in the next few days"}
     home, away = game["home"], game["away"]
     out: dict[str, Any] = {"game": f"{away} @ {home}", "details": game, "unavailable": []}
-    g = history.games(sport)
+    g = history.ensure_team_lines(sport, history.games(sport), [home, away], limit=120)
     t = trends.team_rows(g)
     season = int(t[t["played"]]["season"].max())
     for side in (away, home):
         tt = t[(t["team"] == side) & (t["season"] == season) & t["played"]]
         if tt.empty:
             continue
+        ats = {"mlb": "run_line", "nhl": "puck_line"}.get(sport, "ats")
+        pts = {"mlb": "runs", "nhl": "goals"}.get(sport, "points")
         out[f"{side}_season"] = {
-            "su": trends.evaluate(tt, "su")["record"], "ats": trends.evaluate(tt, "ats")["record"],
+            "su": trends.evaluate(tt, "su")["record"], ats: trends.evaluate(tt, "ats")["record"],
             "over_under": trends.evaluate(tt, "ou", "over")["record"],
-            "ppg": round(float(tt["pts"].mean()), 1), "opp_ppg": round(float(tt["opp_pts"].mean()), 1),
-            "home_ats": trends.evaluate(tt[tt["is_home"]], "ats")["record"],
-            "away_ats": trends.evaluate(tt[~tt["is_home"]], "ats")["record"],
-            "last_5": [f"{r.su} {int(r.pts)}-{int(r.opp_pts)} {'vs' if r.is_home else '@'} {r.opp} (ATS {r.ats or '-'}, O/U {r.ou or '-'})"
+            f"{pts}_per_game": round(float(tt["pts"].mean()), 1), f"opp_{pts}_per_game": round(float(tt["opp_pts"].mean()), 1),
+            f"home_{ats}": trends.evaluate(tt[tt["is_home"]], "ats")["record"],
+            f"away_{ats}": trends.evaluate(tt[~tt["is_home"]], "ats")["record"],
+            "last_5": [f"{r.su} {int(r.pts)}-{int(r.opp_pts)} {'vs' if r.is_home else '@'} {r.opp} (ATS {_res(r.ats)}, O/U {_res(r.ou)})"
                        for r in tt.tail(5).itertuples()],
         }
     h2h = t[(t["team"] == home) & (t["opp"] == away) & t["played"]].sort_values("date").tail(8)
     out["head_to_head_last_8"] = [f"{r.date.date()} {home} {int(r.pts)}-{int(r.opp_pts)} {'(home)' if r.is_home else '(away)'} "
-                                  f"line {r.spread if not pd.isna(r.spread) else '-'} ATS {r.ats or '-'} O/U {r.ou or '-'}"
+                                  f"line {r.spread if not pd.isna(r.spread) else '-'} ATS {_res(r.ats)} O/U {_res(r.ou)}"
                                   for r in h2h.itertuples()]
 
     def section(name: str, fn):
@@ -413,6 +433,12 @@ def matchup_report(sport: str, team: str, user_id: str = "default") -> dict[str,
             s, l10 = nba.team_advanced(0), nba.team_advanced(10)
             return {k: {"season": s.get(k), "last_10": l10.get(k)} for k in (away, home)}
         section("efficiency", adv)
+    elif sport == "nhl":
+        def form():
+            st = nhl.standings()
+            return {k: st.get(k) for k in (away, home)}
+        section("standings_form", form)
+        section("goalies", lambda: nhl.goalie_matchup(home, away, str(pd.Timestamp(game["commence_time"]).tz_convert("America/New_York").date())))
     else:
         def pitchers():
             games_ = [x for x in mlb.schedule(str(pd.Timestamp(game["commence_time"]).date())) if x["home"] == home]
@@ -428,7 +454,7 @@ def matchup_report(sport: str, team: str, user_id: str = "default") -> dict[str,
     if sport in ("nfl", "mlb"):
         section("weather", lambda: weather.forecast(sport, home, game["commence_time"]))
     out["sources"] = ["nflverse" if sport == "nfl" else "ESPN", "ESPN injuries", "Open-Meteo",
-                      {"nfl": "nflverse player stats", "nba": "stats.nba.com", "mlb": "MLB Stats API"}[sport]]
+                      {"nfl": "nflverse player stats", "nba": "stats.nba.com", "mlb": "MLB Stats API", "nhl": "NHL.com API"}[sport]]
     return out
 
 
@@ -459,7 +485,8 @@ def weather_tool(sport: str, home_team: str, kickoff_utc: str | None = None, use
     return res
 
 
-@tool("schedule", "Games for a date with status, scores, records, ESPN consensus lines, TV and (MLB) probable pitchers.",
+@tool("schedule", "Games for a date with status, scores, records, ESPN consensus lines, TV, MLB probable pitchers and NHL "
+                 "probable goalies (ESPN's projection; confirm close to puck drop).",
       {"sport": SPORT, "date": {"type": "string", "description": "YYYY-MM-DD (default today)"}}, ["sport"])
 def schedule(sport: str, date: str | None = None, user_id: str = "default") -> dict[str, Any]:
     evs = espn.scoreboard(sport, date)

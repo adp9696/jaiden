@@ -46,7 +46,9 @@ MONTHLY_ODDS_BUDGET = int(os.getenv("JAIDEN_MONTHLY_ODDS_BUDGET", "450"))
 HTTP_TIMEOUT = float(os.getenv("JAIDEN_HTTP_TIMEOUT", "20"))
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 
-SPORTS = ("nfl", "nba", "mlb")
+SPORTS = ("nfl", "nba", "mlb", "nhl")
+# Moneyline-first sports: the spread is a fixed +/-1.5 run/puck line, so no ATS work or key numbers.
+ML_SPORTS = frozenset({"mlb", "nhl"})
 
 # Books requested from The Odds API in saas mode: one shared list for every user, so the odds cache is
 # shared too. Cost is 1 credit per market per 10 books. Override with a comma list in JAIDEN_ODDS_BOOKS.
@@ -69,6 +71,10 @@ WEB_HOSTS = [
     "mlb.com", "www.mlb.com",
     "nba.com", "www.nba.com",
     "nfl.com", "www.nfl.com",
+    "nhl.com", "www.nhl.com",
+    "dailyfaceoff.com", "www.dailyfaceoff.com",
+    "hockey-reference.com", "www.hockey-reference.com",
+    "naturalstattrick.com", "www.naturalstattrick.com",
     "cbssports.com", "www.cbssports.com",
     "underdogfantasy.com",
     "swishanalytics.com", "www.swishanalytics.com",

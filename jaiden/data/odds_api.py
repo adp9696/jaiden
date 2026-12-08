@@ -14,7 +14,7 @@ from jaiden.data import cache, teams
 from jaiden.store import db
 
 BASE = "https://api.the-odds-api.com/v4"
-SPORT_KEYS = {"nfl": "americanfootball_nfl", "nba": "basketball_nba", "mlb": "baseball_mlb"}
+SPORT_KEYS = {"nfl": "americanfootball_nfl", "nba": "basketball_nba", "mlb": "baseball_mlb", "nhl": "icehockey_nhl"}
 SHARP_BOOKS = ["pinnacle"]
 DEFAULT_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "pinnacle",
                  "bovada", "betonlineag"]
@@ -43,6 +43,11 @@ PROP_MARKETS = {
             "rbis": "batter_rbis", "runs": "batter_runs_scored", "hits_runs_rbis": "batter_hits_runs_rbis",
             "strikeouts": "pitcher_strikeouts", "pitcher_outs": "pitcher_outs", "earned_runs": "pitcher_earned_runs",
             "hits_allowed": "pitcher_hits_allowed", "walks": "batter_walks"},
+    "nhl": {"points": "player_points", "goals": "player_goals", "assists": "player_assists",
+            "shots_on_goal": "player_shots_on_goal", "shots": "player_shots_on_goal", "sog": "player_shots_on_goal",
+            "power_play_points": "player_power_play_points", "pp_points": "player_power_play_points",
+            "saves": "player_total_saves", "goalie_saves": "player_total_saves",
+            "anytime_goal": "player_goal_scorer_anytime", "goal_scorer": "player_goal_scorer_anytime"},
 }
 
 

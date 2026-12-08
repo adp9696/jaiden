@@ -30,7 +30,7 @@ def environment_config() -> dict[str, Any]:
 def agent_definition(model: str | None = None, name: str = "Jaiden") -> dict[str, Any]:
     return {
         "name": name,
-        "description": "Sports betting research agent for NFL, NBA and MLB",
+        "description": "Sports betting research agent for NFL, NBA, MLB and NHL",
         "model": {"id": model or config.MODEL, "effort": "high"},
         "system": system_prompt(),
         "tools": [

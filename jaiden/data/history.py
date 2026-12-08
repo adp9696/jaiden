@@ -10,7 +10,7 @@ import pandas as pd
 from jaiden.data import espn, nfl
 from jaiden.store import db
 
-DEFAULT_SEASONS_BACK = {"nfl": 20, "nba": 6, "mlb": 6}
+DEFAULT_SEASONS_BACK = {"nfl": 20, "nba": 6, "mlb": 6, "nhl": 6}
 _mem: dict[str, tuple[float, pd.DataFrame]] = {}
 
 
@@ -30,6 +30,37 @@ def games(sport: str, seasons_back: int | None = None, max_age: float = 3600) ->
         g = _attach_closing_lines(g, sport)
     _mem[key] = (time.time(), g)
     return g
+
+
+def ensure_team_lines(sport: str, g: pd.DataFrame, team_codes: list[str], limit: int = 160,
+                      seasons_back: int | None = None) -> pd.DataFrame:
+    """Fetch missing ESPN lines for these teams' finished games now (newest first), so a team question
+    doesn't wait for the nightly backfill. Returns the (possibly rebuilt) games table."""
+    if sport == "nfl" or g.empty or "completed" not in g:
+        return g
+    miss = g[g["completed"].fillna(False).astype(bool) & (g["home"].isin(team_codes) | g["away"].isin(team_codes))
+             & g["total_line"].isna() & g["game_id"].astype(str).str.startswith("espn_")].sort_values("date", ascending=False)
+    if miss.empty:
+        return g
+    todo = [(gid.removeprefix("espn_"), h, a) for gid, h, a in zip(miss["game_id"], miss["home"], miss["away"])]
+    if not espn.backfill_lines(sport, todo, limit):
+        return g
+    _mem.clear()
+    return games(sport, seasons_back)
+
+
+def backfill_lines(sport: str, limit: int = 1500) -> int:
+    """Store ESPN lines for up to `limit` more finished games (newest first). Run by the scheduler."""
+    cur = espn.current_season(sport)
+    rows: list[dict[str, Any]] = []
+    for s in range(cur, cur - DEFAULT_SEASONS_BACK[sport], -1):
+        rows.extend(espn.season_games(sport, s))
+    done = sorted((r for r in rows if r.get("completed") and r.get("espn_id")), key=lambda r: r.get("date") or "",
+                  reverse=True)
+    n = espn.backfill_lines(sport, [(r["espn_id"], r["home"], r["away"]) for r in done], limit, workers=4)
+    if n:
+        _mem.clear()
+    return n
 
 
 def _attach_closing_lines(g: pd.DataFrame, sport: str) -> pd.DataFrame:

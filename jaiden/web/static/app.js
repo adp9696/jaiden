@@ -137,7 +137,7 @@ function spreadText(g) {
   return g.home_spread < 0 ? `${g.home} ${g.home_spread}` : `${g.away} -${g.home_spread}`;
 }
 async function loadSlate() {
-  const sports = (profile.sports && profile.sports.length ? profile.sports : ["nfl", "nba", "mlb"]).map((s) => s.toLowerCase());
+  const sports = (profile.sports && profile.sports.length ? profile.sports : ["nfl", "nba", "mlb", "nhl"]).map((s) => s.toLowerCase());
   const res = await Promise.allSettled(sports.map((s) => api("/api/tools/schedule", { method: "POST", body: JSON.stringify({ sport: s }) })));
   res.forEach((r, i) => { if (r.status === "fulfilled" && r.value.games?.length) slate[sports[i]] = r.value.games; });
   const avail = Object.keys(slate);

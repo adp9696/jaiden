@@ -21,6 +21,7 @@ import pandas as pd
 from scipy.stats import binomtest
 
 from jaiden.analytics.odds_math import BREAKEVEN_110
+from jaiden.config import ML_SPORTS
 from jaiden.analytics.trends import BLOWOUT, benjamini_hochberg, ml_bucket, spread_bucket
 
 
@@ -38,7 +39,7 @@ def situation(row: pd.Series, sport: str, totals_q: tuple[float, float] | None) 
     c.append(Cond("home" if home else "away", "at home" if home else "on the road",
                   (lambda t: t["is_home"].to_numpy()) if home else (lambda t: ~t["is_home"].to_numpy())))
     sp = row.get("spread")
-    if sp is not None and not pd.isna(sp) and sport != "mlb":
+    if sp is not None and not pd.isna(sp) and sport not in ML_SPORTS:
         if sp < 0:
             c.append(Cond("fav", "favorite", lambda t: (t["spread"] < 0).to_numpy()))
         elif sp > 0:
@@ -53,7 +54,7 @@ def situation(row: pd.Series, sport: str, totals_q: tuple[float, float] | None) 
                               ((t["spread"] > lo_s) & (t["spread"] <= hi_s)) if s < 0 else
                               ((t["spread"] >= lo_s) & (t["spread"] < hi_s))).to_numpy()))
     ml = row.get("ml")
-    if sport == "mlb" and ml is not None and not pd.isna(ml):
+    if sport in ML_SPORTS and ml is not None and not pd.isna(ml):
         b = ml_bucket(ml)
         if b:
             lo, hi, lab = b
@@ -85,7 +86,7 @@ def situation(row: pd.Series, sport: str, totals_q: tuple[float, float] | None) 
         lab = "after a blowout win" if pm > 0 else "after a blowout loss"
         c.append(Cond("after_blowout", lab, lambda t, s=np.sign(pm): ((t["prev_margin"] * s) >= blow).to_numpy()))
     pats = row.get("prev_ats")
-    if pats in ("W", "L") and sport != "mlb":
+    if pats in ("W", "L") and sport not in ML_SPORTS:
         c.append(Cond(f"after_ats_{pats}", "after an ATS cover" if pats == "W" else "after an ATS loss",
                       lambda t, p=pats: (t["prev_ats"] == p).to_numpy()))
     if (row.get("win_streak") or 0) >= 3:
@@ -146,7 +147,7 @@ def scan(t: pd.DataFrame, upcoming: pd.DataFrame, sport: str, *, min_n: int = 40
                     scopes.append(("team", m & recent_team, team_min_n))
                 for scope, mm, need in scopes:
                     # ATS (team side) - back or fade
-                    if sport != "mlb":
+                    if sport not in ML_SPORTS:
                         w, l_ = int((mm & ats_w).sum()), int((mm & ats_l).sum())
                         if w + l_ >= need:
                             for side, ww, ll in (("back", w, l_), ("fade", l_, w)):

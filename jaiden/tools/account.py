@@ -10,7 +10,7 @@ from jaiden.tools.registry import tool
 
 PROFILE_PROPS = {
     "name": {"type": "string"},
-    "sports": {"type": "array", "items": {"type": "string", "enum": ["nfl", "nba", "mlb"]}},
+    "sports": {"type": "array", "items": {"type": "string", "enum": ["nfl", "nba", "mlb", "nhl"]}},
     "books": {"type": "array", "items": {"type": "string"},
               "description": "Odds API book keys, e.g. draftkings, fanduel, betmgm, caesars, espnbet, betrivers, fanatics, hardrockbet, bet365"},
     "bankroll": {"type": "number"}, "unit_size": {"type": "number"},
@@ -112,7 +112,7 @@ def _closing(bet: dict[str, Any]) -> tuple[int | None, float | None, int | None]
 
 @tool("log_bet", "Record a bet the user placed (so Jaiden can track ROI and closing-line value). Use event_id from "
                  "get_odds/find_edges when available so the closing line can be captured automatically.",
-      {"sport": {"type": "string", "enum": ["nfl", "nba", "mlb"]}, "event": {"type": "string", "description": "e.g. 'KC @ BUF'"},
+      {"sport": {"type": "string", "enum": ["nfl", "nba", "mlb", "nhl"]}, "event": {"type": "string", "description": "e.g. 'KC @ BUF'"},
        "market": {"type": "string", "description": "h2h, spreads, totals or a prop market key"},
        "selection": {"type": "string", "description": "Team code, Over/Under, or 'Player Over'"},
        "line": {"type": "number"}, "odds": {"type": "integer"}, "stake": {"type": "number"},

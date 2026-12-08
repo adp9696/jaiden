@@ -36,7 +36,7 @@ def test_team_trends_tool(fake_history):
 def test_validation_errors_are_reported():
     text, err = tools.run("team_trends", {"sport": "nfl", "bogus": 1})
     assert err and "unknown argument" in text
-    text, err = tools.run("team_trends", {"sport": "nhl"})
+    text, err = tools.run("team_trends", {"sport": "cricket"})
     assert err
     text, err = tools.run("team_trends", {"sport": "nfl", "team": "Not A Team"})
     assert err and "could not identify" in text

@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS api_usage (
 
 DEFAULT_PROFILE: dict[str, Any] = {
     "name": "",
-    "sports": ["nfl", "nba", "mlb"],
+    "sports": ["nfl", "nba", "mlb", "nhl"],
     "books": ["draftkings", "fanduel", "betmgm", "caesars"],
     "bankroll": 1000.0,
     "unit_size": 10.0,
@@ -187,6 +187,8 @@ def get_profile(user_id: str = "default") -> dict[str, Any]:
     data = dict(DEFAULT_PROFILE)
     if row:
         data.update(json.loads(row["data"]))
+        if sorted(data.get("sports") or []) == ["mlb", "nba", "nfl"]:  # saved before NHL existed: old default
+            data["sports"] = list(DEFAULT_PROFILE["sports"])
     return data
 
 
@@ -340,6 +342,19 @@ def cache_get(key: str) -> Any | None:
     if row and row["expires_at"] > time.time():
         return json.loads(row["value"])
     return None
+
+
+def cache_get_many(keys: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    now = time.time()
+    with connect() as c:
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            q = f"SELECT key, value, expires_at FROM http_cache WHERE key IN ({','.join('?' * len(part))})"
+            for row in c.execute(q, part):
+                if row["expires_at"] > now:
+                    out[row["key"]] = json.loads(row["value"])
+    return out
 
 
 def cache_set(key: str, value: Any, ttl: float) -> None:
