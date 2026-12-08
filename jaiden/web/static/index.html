@@ -42,6 +42,18 @@
     <div class="history-label">Recent</div>
     <ul class="history" id="history"></ul>
 
+    <div class="account" id="account" hidden>
+      <div class="acct-row"><span class="plan-name" id="planName"></span><span class="acct-email" id="acctEmail"></span></div>
+      <div class="meter" role="progressbar" aria-label="Questions used" id="meter"><span id="meterFill"></span></div>
+      <div class="meter-text" id="meterText"></div>
+      <div class="acct-actions">
+        <button type="button" class="upgrade" id="upgradeBtn" hidden>Upgrade</button>
+        <button type="button" class="link" id="billingBtn" hidden>Manage billing</button>
+        <a class="link" id="adminLink" href="/admin" hidden>Admin</a>
+        <button type="button" class="link" id="logoutBtn">Log out</button>
+      </div>
+    </div>
+
     <div class="side-foot">
       <div class="status" id="status"></div>
       <button class="theme-toggle" id="themeToggle" title="Switch theme" aria-label="Switch theme">
@@ -104,7 +116,7 @@
             </button>
           </div>
         </form>
-        <p class="fineprint">Research, not guarantees. 21+ only. Problem gambling? Call <span class="nw">1-800-GAMBLER</span>.</p>
+        <p class="fineprint">Research, not guarantees. 21+ only. Problem gambling? Call <span class="nw">1-800-GAMBLER</span>.<span class="legal-links" id="legalLinks" hidden> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></span></p>
       </div>
     </section>
 
@@ -170,6 +182,12 @@
   </main>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<dialog class="plans-dialog" id="plansDialog" aria-labelledby="plansTitle">
+  <form method="dialog" class="pd-head"><h2 id="plansTitle">Choose a plan</h2><button class="pd-close" aria-label="Close">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button></form>
+  <p class="pd-sub" id="plansSub">Paid plans start with a 7-day free trial. Cancel anytime.</p>
+  <div class="pd-plans" id="pdPlans"></div>
+</dialog>
 <script src="/static/app.js"></script>
 </body>
 </html>

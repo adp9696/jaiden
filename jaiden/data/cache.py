@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -22,7 +23,8 @@ TTL_DAY = 24 * 3600
 TTL_HISTORY = 7 * 24 * 3600
 TTL_FOREVER = 365 * 24 * 3600
 
-FILE_CACHE_DIR = config.ROOT / "data_cache"
+FILE_CACHE_DIR = config.CACHE_DIR
+log = logging.getLogger("jaiden.data")
 
 
 class SourceError(RuntimeError):
@@ -49,12 +51,19 @@ def get_json(url: str, params: dict[str, Any] | None = None, ttl: float = TTL_LI
         with _client() as c:
             r = c.get(url, params=params, headers=headers)
     except httpx.HTTPError as e:
+        log.warning("GET %s params=%s failed: %s: %s", url, params, type(e).__name__, e)
         raise SourceError(f"network error reaching {httpx.URL(url).host}: {type(e).__name__}") from e
     if on_response:
         on_response(r)
     if r.status_code >= 400:
+        log.warning("GET %s params=%s returned HTTP %s: %s", url, params, r.status_code, r.text[:300])
         raise SourceError(f"{httpx.URL(url).host} returned HTTP {r.status_code}: {r.text[:200]}")
-    data = r.json()
+    try:
+        data = r.json()
+    except ValueError as e:
+        log.warning("GET %s params=%s returned non-JSON (%s): %s", url, params,
+                    r.headers.get("content-type"), r.text[:300])
+        raise SourceError(f"{httpx.URL(url).host} returned something other than JSON") from e
     if ttl > 0:
         db.cache_set(key, data, ttl)
     return data
@@ -62,7 +71,7 @@ def get_json(url: str, params: dict[str, Any] | None = None, ttl: float = TTL_LI
 
 def get_csv(url: str, ttl: float = TTL_DAY, **read_kwargs: Any) -> pd.DataFrame:
     """Download a CSV once per TTL into data_cache/ and return it as a DataFrame."""
-    FILE_CACHE_DIR.mkdir(exist_ok=True)
+    FILE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     name = hashlib.sha1(url.encode()).hexdigest()[:16] + ".csv"
     path = FILE_CACHE_DIR / name
     if not path.exists() or (time.time() - path.stat().st_mtime) > ttl:
@@ -96,5 +105,5 @@ def memo(key: str, ttl: float, fn: Callable[[], Any]) -> Any:
 
 
 def path_for(name: str) -> Path:
-    FILE_CACHE_DIR.mkdir(exist_ok=True)
+    FILE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     return FILE_CACHE_DIR / name

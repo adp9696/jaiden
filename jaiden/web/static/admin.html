@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin · Jaiden</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/site.css">
+  <script>try { const t = localStorage.getItem("jaiden-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+</head>
+<body class="site">
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden admin</b></a>
+  <nav><a href="/app" class="btn ghost sm">Open app</a></nav>
+</div></header>
+<main class="admin wrap">
+  <div class="grid" id="top"></div>
+  <div class="grid" id="usage"></div>
+  <div class="card">
+    <div class="card-head"><h2>Recent users</h2><span class="sub" id="usersSub"></span></div>
+    <div class="table-wrap"><table id="users"></table></div>
+  </div>
+  <p class="s" style="color:var(--text-3)">AI spend is an estimate: questions × the average cost per question set in JAIDEN_COST_SONNET and JAIDEN_COST_OPUS. Check the Anthropic Console for actual charges.</p>
+</main>
+<script>
+(async () => {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const money = (v) => `${v < 0 ? "-" : ""}$${Math.abs(Number(v || 0)).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  const tile = (k, v, s = "") => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div>${s ? `<div class="s">${esc(s)}</div>` : ""}</div>`;
+  const r = await fetch("/api/admin/summary");
+  if (!r.ok) { document.querySelector("main").innerHTML = `<p>${r.status === 401 ? "Please log in." : "Admins only."}</p>`; return; }
+  const d = await r.json();
+  const users = Object.values(d.plans).reduce((a, b) => a + b, 0);
+  const paying = Object.values(d.paying).reduce((a, b) => a + b, 0);
+  const trialing = Object.values(d.trialing).reduce((a, b) => a + b, 0);
+  const c = d.odds_credits || {};
+  document.getElementById("top").innerHTML =
+    tile("Monthly recurring revenue", money(d.mrr), `${d.paying.pro || 0} Pro · ${d.paying.sharp || 0} Sharp paying`) +
+    tile("Users", users.toLocaleString(), `${paying} paying · ${trialing} in trial`) +
+    tile("Est. AI spend this month", money(d.est_ai_spend_month_total), Object.entries(d.est_ai_spend_month).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "none yet") +
+    tile("Odds API credits left", c.remaining != null ? Number(c.remaining).toLocaleString() : "?", `${Number(c.used || 0).toLocaleString()} used`);
+  const q = d.questions;
+  document.getElementById("usage").innerHTML =
+    tile("Questions today", q.today, d.daily_question_limit ? `limit ${d.daily_question_limit}` : "no daily limit") +
+    tile("Last 7 days", q.last_7_days) +
+    tile("This month", q.month, Object.entries(q.month_by_model).map(([k, v]) => `${k} ${v}`).join(" · ")) +
+    tile("Gross margin (est.)", money(d.mrr - d.est_ai_spend_month_total), "MRR minus AI spend; excludes odds, hosting, fees");
+  document.getElementById("usersSub").textContent = `latest ${d.users.length}`;
+  document.getElementById("users").innerHTML = `<tr><th>Email</th><th>Joined</th><th>Plan</th><th>Status</th><th>Used</th><th>Renews</th></tr>` +
+    d.users.map((u) => `<tr><td>${esc(u.email)}${u.is_admin ? " (admin)" : ""}</td><td>${esc((u.created_at || "").slice(0, 10))}</td>
+      <td>${esc(u.effective_plan)}${u.plan !== u.effective_plan ? ` <small>(${esc(u.plan)})</small>` : ""}</td>
+      <td>${esc(u.subscription_status || "-")}</td><td>${u.used} / ${u.limit}</td><td>${esc((u.current_period_end || "").slice(0, 10) || "-")}</td></tr>`).join("");
+})();
+</script>
+</body>
+</html>

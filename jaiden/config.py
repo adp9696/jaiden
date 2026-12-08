@@ -9,9 +9,37 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-5"  # model for single-user local mode (JAIDEN_LOCAL_AGENT picks which agent)
+
+# --- hosting mode -------------------------------------------------------------------------------
+# "local": one user on your own computer, no login or billing (the default).
+# "saas":  accounts, Stripe plans and usage caps for paying customers (set this on Render).
+MODE = os.getenv("JAIDEN_MODE", "local").strip().lower()
+SAAS = MODE == "saas"
+APP_URL = os.getenv("APP_URL", "http://localhost:8000").rstrip("/")
+ADMIN_EMAILS = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+# --- models: one Managed Agent per model, chosen by plan -----------------------------------------
+MODELS = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+LOCAL_AGENT = os.getenv("JAIDEN_LOCAL_AGENT", "opus")
+# Rough average cost of one research question, for the admin dashboard's spend estimate (USD).
+EST_COST_PER_QUESTION = {"sonnet": float(os.getenv("JAIDEN_COST_SONNET", "0.18")),
+                         "opus": float(os.getenv("JAIDEN_COST_OPUS", "0.35"))}
+# Spending kill switch: total questions allowed per UTC day across all users (0 = no limit).
+DAILY_QUESTION_LIMIT = int(os.getenv("JAIDEN_DAILY_QUESTION_LIMIT", "0"))
+
+# --- billing and email --------------------------------------------------------------------------
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+STRIPE_PORTAL_CONFIG = os.getenv("STRIPE_PORTAL_CONFIG", "").strip()
+STRIPE_PRICES = {"pro": os.getenv("STRIPE_PRICE_PRO", "").strip(), "sharp": os.getenv("STRIPE_PRICE_SHARP", "").strip()}
+TRIAL_DAYS = int(os.getenv("JAIDEN_TRIAL_DAYS", "7"))
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+EMAIL_FROM = os.getenv("JAIDEN_EMAIL_FROM", "Jaiden <onboarding@resend.dev>")
 DB_PATH = Path(os.getenv("JAIDEN_DB", str(ROOT / "jaiden.db")))
+CACHE_DIR = Path(os.getenv("JAIDEN_CACHE_DIR", str(ROOT / "data_cache")))
 IDS_PATH = ROOT / ".jaiden_ids.json"
+IDS_JSON = os.getenv("JAIDEN_IDS_JSON", "").strip()  # same content as .jaiden_ids.json, for hosted servers
 ODDS_API_KEY = os.getenv("ODDS_API_KEY", "").strip()
 SNAPSHOTS_ENABLED = os.getenv("JAIDEN_SNAPSHOTS", "1") == "1"
 MONTHLY_ODDS_BUDGET = int(os.getenv("JAIDEN_MONTHLY_ODDS_BUDGET", "450"))
@@ -19,6 +47,14 @@ HTTP_TIMEOUT = float(os.getenv("JAIDEN_HTTP_TIMEOUT", "20"))
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 
 SPORTS = ("nfl", "nba", "mlb")
+
+# Books requested from The Odds API in saas mode: one shared list for every user, so the odds cache is
+# shared too. Cost is 1 credit per market per 10 books. Override with a comma list in JAIDEN_ODDS_BOOKS.
+ODDS_BOOKS = [b.strip() for b in os.getenv("JAIDEN_ODDS_BOOKS", ",".join([
+    "pinnacle", "draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics",
+    "hardrockbet", "ballybet", "betparx", "fliff", "betonlineag", "bovada", "lowvig", "mybookieag", "betus",
+    "circasports", "prizepicks", "underdog",
+])).split(",") if b.strip()]
 
 # Hosts Jaiden's built-in web_search / web_fetch may reach (sandbox networking is "limited").
 WEB_HOSTS = [

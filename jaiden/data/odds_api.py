@@ -16,8 +16,18 @@ from jaiden.store import db
 BASE = "https://api.the-odds-api.com/v4"
 SPORT_KEYS = {"nfl": "americanfootball_nfl", "nba": "basketball_nba", "mlb": "baseball_mlb"}
 SHARP_BOOKS = ["pinnacle"]
-DEFAULT_BOOKS = ["draftkings", "fanduel", "betmgm", "caesars", "espnbet", "betrivers", "fanatics", "pinnacle",
+DEFAULT_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "pinnacle",
                  "bovada", "betonlineag"]
+# Names people type -> The Odds API bookmaker keys.
+BOOK_ALIASES = {"caesars": "williamhill_us", "williamhill": "williamhill_us", "espn": "espnbet", "espn bet": "espnbet",
+                "thescore": "espnbet", "thescore bet": "espnbet", "hard rock": "hardrockbet", "hardrock": "hardrockbet",
+                "mgm": "betmgm", "dk": "draftkings", "fd": "fanduel", "bally": "ballybet", "parx": "betparx",
+                "betonline": "betonlineag", "mybookie": "mybookieag", "underdog fantasy": "underdog"}
+
+
+def book_key(name: str) -> str:
+    n = name.strip().lower()
+    return BOOK_ALIASES.get(n, n.replace(" ", ""))
 
 PROP_MARKETS = {
     "nba": {"points": "player_points", "rebounds": "player_rebounds", "assists": "player_assists",
@@ -60,7 +70,9 @@ def credits() -> dict[str, Any]:
 
 
 def _books_param(books: list[str] | None) -> str:
-    chosen = list(dict.fromkeys((books or []) + SHARP_BOOKS))
+    if config.SAAS:  # one shared list for everyone, so every user hits the same cache entry
+        return ",".join(dict.fromkeys(book_key(b) for b in config.ODDS_BOOKS))
+    chosen = list(dict.fromkeys([book_key(b) for b in books or []] + SHARP_BOOKS))
     for b in DEFAULT_BOOKS:
         if len(chosen) >= 10:
             break

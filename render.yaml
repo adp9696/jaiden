@@ -1,0 +1,53 @@
+# Render Blueprint for the hosted (paid) version of Jaiden.
+# Render: New + > Blueprint > pick this repo. Then fill in the variables marked sync: false.
+services:
+  - type: web
+    name: jaiden
+    runtime: python
+    plan: starter            # a persistent disk needs a paid instance
+    buildCommand: pip install -e .
+    startCommand: uvicorn jaiden.web.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/plans
+    disk:
+      name: jaiden-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: JAIDEN_MODE
+        value: saas
+      - key: JAIDEN_DB
+        value: /var/data/jaiden.db
+      - key: JAIDEN_CACHE_DIR
+        value: /var/data/cache
+      - key: JAIDEN_SNAPSHOTS
+        value: "1"
+      - key: JAIDEN_MONTHLY_ODDS_BUDGET
+        value: "100000"
+      - key: JAIDEN_DAILY_QUESTION_LIMIT
+        value: "500"
+      - key: APP_URL
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ODDS_API_KEY
+        sync: false
+      - key: JAIDEN_IDS_JSON
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_PRO
+        sync: false
+      - key: STRIPE_PRICE_SHARP
+        sync: false
+      - key: STRIPE_PORTAL_CONFIG
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: JAIDEN_EMAIL_FROM
+        sync: false

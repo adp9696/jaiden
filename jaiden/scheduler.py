@@ -42,9 +42,14 @@ def snapshot(sport: str, horizon_hours: int = 30) -> int:
     if not within_budget():
         log.info("skipping %s snapshot: ahead of monthly credit pace", sport)
         return 0
-    prof = db.get_profile()
+    books = None if config.SAAS else db.get_profile()["books"]  # saas: the shared book list
+    n_books = len(odds_api._books_param(books).split(","))
+    cost = len(SNAPSHOT_MARKETS[sport].split(",")) * -(-n_books // 10)  # 1 credit per market per 10 books
+    if not within_budget(cost):
+        log.info("skipping %s snapshot: not enough credit budget for %d credits", sport, cost)
+        return 0
     try:
-        data = odds_api.odds(sport, SNAPSHOT_MARKETS[sport], books=prof["books"], ttl=0)
+        data = odds_api.odds(sport, SNAPSHOT_MARKETS[sport], books=books, ttl=0)
     except cache.SourceError as e:
         log.warning("odds snapshot failed for %s: %s", sport, e)
         return 0
@@ -55,18 +60,37 @@ def snapshot(sport: str, horizon_hours: int = 30) -> int:
 
 def run_cycle(horizon_hours: int = 30) -> dict[str, int]:
     out = {}
-    for sport in db.get_profile().get("sports", config.SPORTS):
+    sports = config.SPORTS if config.SAAS else db.get_profile().get("sports", config.SPORTS)
+    for sport in sports:
         out[sport] = snapshot(sport, horizon_hours)
     return out
 
 
+def backup_db() -> str | None:
+    """Copy the live database to a second file next to it (hosted version, nightly)."""
+    target = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
+    try:
+        db.backup_to(target)
+    except Exception as e:  # pragma: no cover - logged for the operator
+        log.error("database backup failed: %s", e)
+        return None
+    log.info("database backed up to %s", target)
+    return str(target)
+
+
 def start():
-    """Start the background scheduler (returns it, or None when disabled)."""
-    if not (config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY):
+    """Start the background scheduler (returns it, or None when there is nothing to schedule)."""
+    snapshots = config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY
+    if not (snapshots or config.SAAS):
         return None
     from apscheduler.schedulers.background import BackgroundScheduler
 
     sched = BackgroundScheduler(timezone="America/New_York")
+    if config.SAAS:
+        sched.add_job(backup_db, "cron", hour=4, minute=17, id="db_backup", replace_existing=True)
+    if not snapshots:
+        sched.start()
+        return sched
     # morning (overnight moves), afternoon, and just before most first pitches/tip-offs/kickoffs
     for hour, minute in ((10, 5), (15, 35), (18, 40)):
         sched.add_job(run_cycle, "cron", hour=hour, minute=minute, id=f"snap_{hour}", replace_existing=True)

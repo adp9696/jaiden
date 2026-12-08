@@ -40,7 +40,9 @@ def _teams_in(sport: str, text: str | None) -> list[str]:
 
 
 def _profile(user_id: str) -> dict[str, Any]:
-    return db.get_profile(user_id)
+    prof = db.get_profile(user_id)
+    prof["books"] = list(dict.fromkeys(odds_api.book_key(b) for b in prof.get("books") or []))  # "caesars" -> "williamhill_us"
+    return prof
 
 
 def _match_events(evs: list[dict[str, Any]], codes: list[str]) -> list[dict[str, Any]]:

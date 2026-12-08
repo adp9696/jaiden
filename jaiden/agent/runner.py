@@ -37,9 +37,22 @@ class NotProvisioned(RuntimeError):
 
 
 def _ids() -> dict[str, Any]:
+    if config.IDS_JSON:
+        return json.loads(config.IDS_JSON)
     if not config.IDS_PATH.exists():
         raise NotProvisioned("Jaiden isn't provisioned yet: run `python scripts/provision.py` first.")
     return json.loads(config.IDS_PATH.read_text())
+
+
+def _agent_ref(ids: dict[str, Any], agent_key: str | None) -> tuple[str, dict[str, Any]]:
+    """Pick the agent to start a session with. Supports the old single-agent IDs file too."""
+    agents = ids.get("agents") or {}
+    if agents:
+        key = agent_key if agent_key in agents else (config.LOCAL_AGENT if config.LOCAL_AGENT in agents
+                                                      else next(iter(agents)))
+        a = agents[key]
+        return key, {"type": "agent", "id": a["id"], "version": a["version"]}
+    return agent_key or config.LOCAL_AGENT, {"type": "agent", "id": ids["agent_id"], "version": ids["agent_version"]}
 
 
 def _client():
@@ -49,27 +62,31 @@ def _client():
 
 
 def _memory_store(client, ids: dict[str, Any], user_id: str) -> str:
-    stores = ids.setdefault("memory_stores", {})
-    if user_id not in stores:
-        s = client.beta.memory_stores.create(
-            name=f"jaiden-memory-{user_id}",
-            description="What Jaiden has learned about this bettor across conversations: betting style, preferences, "
-                        "teams/markets they like or avoid, lessons from past bets, how they like answers formatted.",
-        )
-        stores[user_id] = s.id
-        config.IDS_PATH.write_text(json.dumps(ids, indent=2))
-    return stores[user_id]
+    """One memory store per user, kept in the database (older IDs files kept them in a map)."""
+    found = db.get_memory_store(user_id) or (ids.get("memory_stores") or {}).get(user_id)
+    if found:
+        db.set_memory_store(user_id, found)
+        return found
+    s = client.beta.memory_stores.create(
+        name=f"jaiden-memory-{user_id}",
+        description="What Jaiden has learned about this bettor across conversations: betting style, preferences, "
+                    "teams/markets they like or avoid, lessons from past bets, how they like answers formatted.",
+    )
+    db.set_memory_store(user_id, s.id)
+    return s.id
 
 
-def ensure_session(chat_id: str, user_id: str, title: str) -> str:
+def ensure_session(chat_id: str, user_id: str, title: str, agent_key: str | None = None) -> str:
+    """Return the chat's session, creating it on the first turn. A chat keeps the agent it started with."""
     chat = db.get_chat(chat_id)
     if chat and chat.get("session_id"):
         return chat["session_id"]
     ids = _ids()
     client = _client()
     store_id = _memory_store(client, ids, user_id)
+    key, agent = _agent_ref(ids, agent_key)
     session = client.beta.sessions.create(
-        agent={"type": "agent", "id": ids["agent_id"], "version": ids["agent_version"]},
+        agent=agent,
         environment_id=ids["environment_id"],
         title=title[:80],
         resources=[{
@@ -79,7 +96,7 @@ def ensure_session(chat_id: str, user_id: str, title: str) -> str:
         }],
         metadata={"chat_id": chat_id, "user_id": user_id},
     )
-    db.create_chat(chat_id, user_id, title)
+    db.create_chat(chat_id, user_id, title, agent=key)
     db.set_chat_session(chat_id, session.id)
     return session.id
 
@@ -95,11 +112,12 @@ def _summarize_input(name: str, inp: dict[str, Any]) -> str:
     return ", ".join(parts)[:160]
 
 
-def run_turn(chat_id: str | None, text: str, user_id: str = "default") -> Iterator[dict[str, Any]]:
+def run_turn(chat_id: str | None, text: str, user_id: str = "default",
+             agent_key: str | None = None) -> Iterator[dict[str, Any]]:
     chat_id = chat_id or uuid.uuid4().hex[:12]
     yield {"type": "chat", "chat_id": chat_id}
     try:
-        session_id = ensure_session(chat_id, user_id, text)
+        session_id = ensure_session(chat_id, user_id, text, agent_key)
     except NotProvisioned as e:
         yield {"type": "error", "message": str(e)}
         return

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jaiden · Sports betting research</title>
+  <meta name="description" content="Jaiden is an AI research desk for NFL, NBA and MLB bettors: live prices across 20 sportsbooks, no-vig fair lines, tested trends and player game logs, sized to your bankroll.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/site.css">
+  <script>try { const t = localStorage.getItem("jaiden-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+</head>
+<body class="site">
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden</b></a>
+    <nav>
+      <a href="#how" class="hide-sm">How it works</a>
+      <a href="#pricing" class="hide-sm">Pricing</a>
+      <a href="/login" id="navLogin">Log in</a>
+      <a href="/login#signup" class="btn solid sm" id="navCta">Start free</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap">
+    <span class="pill"><span class="live-dot" aria-hidden="true"></span>NFL · NBA · MLB</span>
+    <h1>Bet with a research desk, <em>not a hunch</em>.</h1>
+    <p class="lede">Ask Jaiden about any game, prop or trend. It pulls live prices from 20 sportsbooks, strips the vig to find the fair line, checks the trend against years of results and sizes the bet to your bankroll.</p>
+    <div class="ctas">
+      <a href="/login#signup" class="btn solid">Ask 3 questions free</a>
+      <a href="#pricing" class="btn ghost">See plans</a>
+    </div>
+    <small class="note">No card needed for the free plan. 21+ only.</small>
+
+    <div class="demo" aria-label="Example answer">
+      <div class="q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><b>Is the Bills -3 worth a bet tonight?</b></div>
+      <div class="a">
+        <p><b>Bottom line:</b> small edge at <span class="tag">-3 +100</span> at BetRivers. Pass at -3.5.</p>
+        <p>The sharp books' no-vig line is Bills -3 at 52.4%, so a plus-money price is worth about 4.8% in expected value. At the -110 most books show, there's no edge.</p>
+        <div class="row">
+          <div><small>Fair price</small><b>-110</b></div>
+          <div><small>Edge</small><b>+4.8%</b></div>
+          <div><small>Suggested stake</small><b>$31</b></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="how">
+    <h2>Everything a sharp checks, in one answer</h2>
+    <p class="sub">Jaiden runs the same checks a careful bettor would, then tells you plainly whether the price is worth it.</p>
+    <div class="features">
+      <div class="feature">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div>
+        <h3>Best price, every time</h3>
+        <p>Live odds from 20 US sportsbooks, compared against the sharpest lines to find +EV prices.</p>
+      </div>
+      <div class="feature">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg></div>
+        <h3>Trends that hold up</h3>
+        <p>Angles tested against years of closing lines, with small samples and noise called out.</p>
+      </div>
+      <div class="feature">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></div>
+        <h3>Props from real game logs</h3>
+        <p>Hit rates, home and away splits, minutes and matchups behind every player prop.</p>
+      </div>
+      <div class="feature">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+        <h3>Sized to your bankroll</h3>
+        <p>Kelly-based stakes using your bankroll and risk level, so one bad night doesn't sink you.</p>
+      </div>
+      <div class="feature">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/></svg></div>
+        <h3>Track what works</h3>
+        <p>Log bets, see profit over time and whether you're beating the closing line.</p>
+      </div>
+      <div class="feature">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></div>
+        <h3>Learns how you bet</h3>
+        <p>Jaiden remembers your books, markets and preferences across conversations.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="pricing">
+    <h2>Simple pricing</h2>
+    <p class="sub">One good price found is often worth more than a month of Jaiden. Cancel anytime.</p>
+    <div class="plans" id="plans"></div>
+    <p class="trial-note">Paid plans start with a 7-day free trial. You won't be charged if you cancel before it ends.</p>
+  </section>
+
+  <section class="block wrap" id="faq">
+    <h2>Questions</h2>
+    <div class="faq">
+      <details><summary>Does Jaiden guarantee wins?</summary><p>No. Nobody can. Jaiden is a research tool: it finds prices that are better than the market's fair line and explains why. Even good bets lose often. Bet only what you can afford to lose.</p></details>
+      <details><summary>What counts as a question?</summary><p>Each message you send to Jaiden is one question, no matter how much research it does to answer it. Your bet tracker and profile don't use questions.</p></details>
+      <details><summary>Which sportsbooks does it check?</summary><p>DraftKings, FanDuel, BetMGM, Caesars, ESPN BET, BetRivers, Fanatics, Hard Rock Bet, Bally Bet, betPARX, Fliff, Circa and more, plus sharp offshore books such as Pinnacle used as a reference for the fair line.</p></details>
+      <details><summary>What's the difference between Pro and Sharp?</summary><p>Sharp gives you twice the questions and runs on our strongest model, which goes deeper on complicated questions like multi-game slates and props with many factors.</p></details>
+      <details><summary>Can I cancel?</summary><p>Yes, anytime from Manage billing in the app. You keep your plan until the end of the period you've paid for.</p></details>
+      <details><summary>Is sports betting legal where I live?</summary><p>It depends on your state. Jaiden doesn't take bets; it only does research. You're responsible for following the laws where you are, and you must be 21 or older to use Jaiden.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <b>Jaiden</b>
+    <a href="/terms">Terms</a>
+    <a href="/privacy">Privacy</a>
+    <a href="/responsible-gambling">Responsible gambling</a>
+    <span class="rg">Research, not guarantees. 21+ only. If you or someone you know has a gambling problem, call 1-800-GAMBLER.</span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const check = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+  const FALLBACK = [
+    { key: "free", name: "Free", price: 0, questions: 3, period: "week", blurb: "Try Jaiden on a few questions a week" },
+    { key: "pro", name: "Pro", price: 29, questions: 150, period: "month", blurb: "Daily research for regular bettors" },
+    { key: "sharp", name: "Sharp", price: 79, questions: 300, period: "month", blurb: "Deepest research on our strongest model" },
+  ];
+  const extras = {
+    free: ["Live odds and fair lines", "Bet tracker and CLV", "Standard model"],
+    pro: ["Everything in Free", "Plenty for a question or more every day", "Remembers your books and style"],
+    sharp: ["Everything in Pro", "Our strongest model for deeper answers", "Twice the questions"],
+  };
+  const render = (plans) => {
+    document.getElementById("plans").innerHTML = plans.map((p) => `
+      <div class="plan${p.key === "pro" ? " pop" : ""}">
+        ${p.key === "pro" ? `<span class="badge">Most popular</span>` : ""}
+        <h3>${p.name}</h3>
+        <div class="price">$${p.price}<small>${p.price ? " / month" : ""}</small></div>
+        <p class="blurb">${p.blurb}</p>
+        <ul>
+          <li>${check}<span><b>${p.questions} questions</b> a ${p.period}</span></li>
+          ${(extras[p.key] || []).map((x) => `<li>${check}<span>${x}</span></li>`).join("")}
+        </ul>
+        <a class="btn ${p.key === "pro" ? "solid" : "ghost"}" href="/login#signup${p.price ? `&plan=${p.key}` : ""}">${p.price ? "Start 7-day trial" : "Start free"}</a>
+      </div>`).join("");
+  };
+  render(FALLBACK);
+  fetch("/api/plans").then((r) => r.ok ? r.json() : null).then((p) => p && p.length && render(p)).catch(() => {});
+  // Already signed in? Point the header straight at the app.
+  fetch("/api/me").then((r) => r.ok ? r.json() : null).then((me) => {
+    if (!me || !me.user) return;
+    document.getElementById("navLogin").hidden = true;
+    const cta = document.getElementById("navCta");
+    cta.textContent = "Open Jaiden"; cta.href = "/app";
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>

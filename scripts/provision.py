@@ -1,10 +1,10 @@
 """Create or update Jaiden's Managed Agents resources (idempotent).
 
-    python scripts/provision.py            # create or update environment, agent and memory store
+    python scripts/provision.py            # create or update the environment and both agents
     python scripts/provision.py --print    # show the agent definition without calling the API
 
 IDs are stored in .jaiden_ids.json and reused on later runs; re-run after changing the
-system prompt or tools to publish a new agent version.
+system prompt or tools to publish new agent versions.
 """
 from __future__ import annotations
 
@@ -32,9 +32,9 @@ def main() -> None:
     ap.add_argument("--print", action="store_true", help="print the definition and exit")
     args = ap.parse_args()
 
-    definition = agent_definition()
+    definitions = {key: agent_definition(model, name=f"Jaiden ({key})") for key, model in config.MODELS.items()}
     if args.print:
-        print(json.dumps({"environment": environment_config(), "agent": definition}, indent=2))
+        print(json.dumps({"environment": environment_config(), "agents": definitions}, indent=2))
         return
 
     import anthropic
@@ -52,27 +52,26 @@ def main() -> None:
         ids["environment_id"] = env.id
         print(f"environment created: {env.id}")
 
-    # Agent
-    if ids.get("agent_id"):
-        agent = client.beta.agents.update(ids["agent_id"], **definition)
-        print(f"agent updated: {agent.id} (version {agent.version})")
-    else:
-        agent = client.beta.agents.create(**definition)
-        print(f"agent created: {agent.id} (version {agent.version})")
-    ids["agent_id"], ids["agent_version"] = agent.id, agent.version
-
-    # Memory store for the default user (more are created on demand by the runner)
-    stores = ids.setdefault("memory_stores", {})
-    if "default" not in stores:
-        store = client.beta.memory_stores.create(
-            name="jaiden-memory-default",
-            description="What Jaiden has learned about this bettor across conversations: betting style, preferences, "
-                        "teams/markets they like or avoid, lessons from past bets, how they like answers formatted.",
-        )
-        stores["default"] = store.id
-        print(f"memory store created: {store.id}")
+    # One agent per model: Sonnet for Free and Pro, Opus for Sharp (and local mode by default).
+    agents = ids.setdefault("agents", {})
+    if ids.get("agent_id") and "opus" not in agents:  # upgrade an older single-agent IDs file
+        agents["opus"] = {"id": ids["agent_id"], "version": ids.get("agent_version")}
+    for key, definition in definitions.items():
+        if agents.get(key, {}).get("id"):
+            agent = client.beta.agents.update(agents[key]["id"], **definition)
+            print(f"{key} agent updated: {agent.id} (version {agent.version})")
+        else:
+            agent = client.beta.agents.create(**definition)
+            print(f"{key} agent created: {agent.id} (version {agent.version})")
+        agents[key] = {"id": agent.id, "version": agent.version}
+    ids.pop("agent_id", None)
+    ids.pop("agent_version", None)
     save_ids(ids)
     print(f"saved IDs to {config.IDS_PATH}")
+    # Memory stores are created per user on their first chat and stored in the database.
+    hosted = {k: v for k, v in ids.items() if k != "memory_stores"}
+    print("\nFor a hosted server, set this as the JAIDEN_IDS_JSON environment variable:")
+    print(json.dumps(hosted, separators=(",", ":")))
 
 
 if __name__ == "__main__":

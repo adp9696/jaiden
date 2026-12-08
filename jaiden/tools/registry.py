@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
-import traceback
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Callable
@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 
 from jaiden.data.cache import SourceError
+
+log = logging.getLogger("jaiden.tools")
 
 
 @dataclass
@@ -89,10 +91,11 @@ def run(name: str, args: Any, user_id: str = "default") -> tuple[str, bool]:
         if len(text) > 60_000:
             text = text[:60_000] + '..."(truncated)"'
         return text, False
-    except (SourceError, ValueError, KeyError) as e:
+    except (SourceError, ValueError) as e:
+        log.warning("tool %s failed (args=%s): %s", name, args, e)
         return json.dumps({"error": str(e), "tool": name}), True
-    except Exception as e:  # unexpected bug: report briefly, keep the session alive
-        traceback.print_exc()
+    except Exception as e:  # unexpected bug (KeyError included): log the traceback, keep the session alive
+        log.exception("tool %s crashed (args=%s)", name, args)
         return json.dumps({"error": f"{type(e).__name__}: {e}", "tool": name}), True
 
 

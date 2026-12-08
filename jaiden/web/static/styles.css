@@ -95,6 +95,48 @@ kbd { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); border:
 .history li:hover, .history li.active { background: var(--surface-2); color: var(--text); }
 .history .empty { color: var(--text-3); cursor: default; }
 .history .empty:hover { background: none; color: var(--text-3); }
+/* account + usage meter (hosted version) */
+.account { border: 1px solid var(--border); background: var(--surface-2); border-radius: 12px; padding: 11px 12px; display: grid; gap: 7px; }
+.acct-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.plan-name { font-size: 12px; font-weight: 700; color: var(--accent-text); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; flex: none; }
+.acct-email { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter { height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.meter span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width .5s var(--ease); }
+.meter.low span { background: #d98b10; }
+.meter.out span { background: var(--bad); }
+.meter-text { font-size: 12px; color: var(--text-2); }
+.acct-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.acct-actions .upgrade { flex-basis: 100%; min-height: 34px; border: 0; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-weight: 650; font-size: 13.5px; }
+.acct-actions .upgrade:hover { filter: brightness(1.06); }
+.acct-actions .link { background: none; border: 0; padding: 0; color: var(--text-2); font-size: 12.5px; text-decoration: none; }
+.acct-actions .link:hover { color: var(--text); }
+.legal-links a { color: inherit; }
+
+/* upgrade card shown in the chat when a plan's questions run out */
+.limit-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--surface-2); }
+.limit-card p { margin: 0 0 12px; }
+.limit-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.limit-card button { min-height: 38px; border-radius: 9px; padding: 0 14px; font-weight: 650; border: 1px solid var(--border); background: var(--surface); }
+.limit-card button.primary-btn { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+
+/* plan picker dialog */
+.plans-dialog { border: 1px solid var(--border); border-radius: 18px; padding: 22px; background: var(--surface); color: var(--text); width: min(720px, calc(100vw - 32px)); box-shadow: var(--shadow-lg); }
+.plans-dialog::backdrop { background: rgba(10, 14, 20, .45); }
+.pd-head { display: flex; align-items: center; justify-content: space-between; margin: 0; }
+.pd-head h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+.pd-close { background: none; border: 0; color: var(--text-3); padding: 4px; }
+.pd-sub { color: var(--text-2); margin: 4px 0 16px; font-size: 14px; }
+.pd-plans { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pd-plan { border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+.pd-plan.pop { border-color: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+.pd-plan h3 { margin: 0; font-size: 16px; }
+.pd-plan .price { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
+.pd-plan .price small { font-size: 13px; color: var(--text-3); font-weight: 500; }
+.pd-plan p { margin: 0 0 8px; color: var(--text-2); font-size: 13.5px; }
+.pd-plan button { margin-top: auto; }
+.pd-plan .current { margin-top: auto; text-align: center; font-size: 13px; color: var(--text-3); padding: 10px; }
+@media (max-width: 560px) { .pd-plans { grid-template-columns: 1fr; } }
+
 .side-foot { display: flex; align-items: flex-end; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
 .status { flex: 1; font-size: 12px; color: var(--text-2); line-height: 1.7; }
 .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }

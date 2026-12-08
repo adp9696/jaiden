@@ -75,6 +75,52 @@ CREATE TABLE IF NOT EXISTS http_cache (
     value TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    age_confirmed_at TEXT,
+    plan TEXT NOT NULL DEFAULT 'free',
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    subscription_status TEXT,
+    current_period_start TEXT,
+    current_period_end TEXT,
+    had_trial INTEGER NOT NULL DEFAULT 0,
+    is_admin INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_users_customer ON users(stripe_customer_id);
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    chat_id TEXT,
+    created_at TEXT NOT NULL,
+    plan TEXT,
+    agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_usage_user ON usage(user_id, created_at);
+CREATE TABLE IF NOT EXISTS stripe_events (
+    id TEXT PRIMARY KEY,
+    type TEXT,
+    received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_stores (
+    user_id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS api_usage (
     month TEXT NOT NULL,
     api TEXT NOT NULL,
@@ -111,6 +157,13 @@ def _connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that older databases lack (CREATE TABLE IF NOT EXISTS won't)."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(chats)")}
+    if "agent" not in cols:
+        conn.execute("ALTER TABLE chats ADD COLUMN agent TEXT")
+
+
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
     path = config.DB_PATH
@@ -119,6 +172,7 @@ def connect() -> Iterator[sqlite3.Connection]:
         try:
             if str(path) not in _initialized:
                 conn.executescript(SCHEMA)
+                _migrate(conn)
                 _initialized.add(str(path))
             yield conn
             conn.commit()
@@ -242,11 +296,11 @@ def find_snapshot_events(team: str, sport: str | None = None) -> list[dict[str, 
 
 
 # ---------------------------------------------------------------- chats
-def create_chat(chat_id: str, user_id: str, title: str) -> None:
+def create_chat(chat_id: str, user_id: str, title: str, agent: str | None = None) -> None:
     with connect() as c:
         c.execute(
-            "INSERT OR IGNORE INTO chats(chat_id, user_id, title, created_at) VALUES(?,?,?,?)",
-            (chat_id, user_id, title, now_iso()),
+            "INSERT OR IGNORE INTO chats(chat_id, user_id, title, created_at, agent) VALUES(?,?,?,?,?)",
+            (chat_id, user_id, title, now_iso(), agent),
         )
 
 
@@ -314,3 +368,163 @@ def get_api_usage(api: str) -> dict[str, Any]:
     with connect() as c:
         row = c.execute("SELECT used, remaining FROM api_usage WHERE month=? AND api=?", (month, api)).fetchone()
     return {"month": month, "used": row["used"] if row else 0, "remaining": row["remaining"] if row else None}
+
+
+# ---------------------------------------------------------------- users (saas mode)
+def create_user(user_id: str, email: str, password_hash: str, is_admin: bool = False) -> dict[str, Any]:
+    with connect() as c:
+        c.execute(
+            "INSERT INTO users(id, email, password_hash, created_at, age_confirmed_at, is_admin) VALUES(?,?,?,?,?,?)",
+            (user_id, email, password_hash, now_iso(), now_iso(), int(is_admin)),
+        )
+    return get_user(user_id)  # type: ignore[return-value]
+
+
+def get_user(user_id: str) -> dict[str, Any] | None:
+    with connect() as c:
+        row = c.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    with connect() as c:
+        row = c.execute("SELECT * FROM users WHERE email=?", (email.strip().lower(),)).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_customer(customer_id: str) -> dict[str, Any] | None:
+    with connect() as c:
+        row = c.execute("SELECT * FROM users WHERE stripe_customer_id=?", (customer_id,)).fetchone()
+    return dict(row) if row else None
+
+
+USER_FIELDS = ("password_hash", "plan", "stripe_customer_id", "stripe_subscription_id", "subscription_status",
+               "current_period_start", "current_period_end", "had_trial", "is_admin")
+
+
+def update_user(user_id: str, **changes: Any) -> dict[str, Any] | None:
+    cols = [k for k in changes if k in USER_FIELDS]
+    if cols:
+        with connect() as c:
+            c.execute(f"UPDATE users SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?",
+                      (*[changes[k] for k in cols], user_id))
+    return get_user(user_id)
+
+
+def list_users(limit: int = 50) -> list[dict[str, Any]]:
+    with connect() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, email, created_at, plan, subscription_status, current_period_end, is_admin FROM users "
+            "ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()]
+
+
+def plan_counts() -> dict[str, int]:
+    with connect() as c:
+        return {r["plan"]: r["n"] for r in c.execute("SELECT plan, COUNT(*) n FROM users GROUP BY plan").fetchall()}
+
+
+# auth sessions and password resets store only a hash of the token
+def add_auth_session(token_hash: str, user_id: str, expires_at: float) -> None:
+    with connect() as c:
+        c.execute("INSERT INTO auth_sessions(token_hash, user_id, created_at, expires_at) VALUES(?,?,?,?)",
+                  (token_hash, user_id, now_iso(), expires_at))
+
+
+def get_auth_session(token_hash: str) -> dict[str, Any] | None:
+    with connect() as c:
+        row = c.execute("SELECT * FROM auth_sessions WHERE token_hash=?", (token_hash,)).fetchone()
+    return dict(row) if row else None
+
+
+def touch_auth_session(token_hash: str, expires_at: float) -> None:
+    with connect() as c:
+        c.execute("UPDATE auth_sessions SET expires_at=? WHERE token_hash=?", (expires_at, token_hash))
+
+
+def delete_auth_session(token_hash: str) -> None:
+    with connect() as c:
+        c.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash,))
+
+
+def delete_user_sessions(user_id: str) -> None:
+    with connect() as c:
+        c.execute("DELETE FROM auth_sessions WHERE user_id=?", (user_id,))
+
+
+def add_password_reset(token_hash: str, user_id: str, expires_at: float) -> None:
+    with connect() as c:
+        c.execute("INSERT INTO password_resets(token_hash, user_id, expires_at) VALUES(?,?,?)",
+                  (token_hash, user_id, expires_at))
+
+
+def use_password_reset(token_hash: str) -> str | None:
+    """Mark a reset token used and return its user id, or None if unknown, used or expired."""
+    with connect() as c:
+        row = c.execute("SELECT * FROM password_resets WHERE token_hash=?", (token_hash,)).fetchone()
+        if not row or row["used"] or row["expires_at"] < time.time():
+            return None
+        c.execute("UPDATE password_resets SET used=1 WHERE token_hash=?", (token_hash,))
+        return row["user_id"]
+
+
+# ---------------------------------------------------------------- question usage
+def record_question(user_id: str, chat_id: str | None, plan: str | None, agent: str | None) -> None:
+    with connect() as c:
+        c.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
+                  (user_id, chat_id, now_iso(), plan, agent))
+
+
+def count_questions(user_id: str | None, since_iso: str) -> int:
+    with connect() as c:
+        if user_id is None:
+            row = c.execute("SELECT COUNT(*) n FROM usage WHERE created_at >= ?", (since_iso,)).fetchone()
+        else:
+            row = c.execute("SELECT COUNT(*) n FROM usage WHERE user_id=? AND created_at >= ?",
+                            (user_id, since_iso)).fetchone()
+    return int(row["n"])
+
+
+def questions_by_agent(since_iso: str) -> dict[str, int]:
+    with connect() as c:
+        return {(r["agent"] or "unknown"): r["n"] for r in c.execute(
+            "SELECT agent, COUNT(*) n FROM usage WHERE created_at >= ? GROUP BY agent", (since_iso,)).fetchall()}
+
+
+# ---------------------------------------------------------------- stripe webhook idempotency
+def stripe_event_seen(event_id: str, event_type: str) -> bool:
+    """Record a webhook event id; True if it was already processed."""
+    with connect() as c:
+        cur = c.execute("INSERT OR IGNORE INTO stripe_events(id, type, received_at) VALUES(?,?,?)",
+                        (event_id, event_type, now_iso()))
+        return cur.rowcount == 0
+
+
+# ---------------------------------------------------------------- per-user memory stores
+def get_memory_store(user_id: str) -> str | None:
+    with connect() as c:
+        row = c.execute("SELECT store_id FROM memory_stores WHERE user_id=?", (user_id,)).fetchone()
+    return row["store_id"] if row else None
+
+
+def set_memory_store(user_id: str, store_id: str) -> None:
+    with connect() as c:
+        c.execute("INSERT OR REPLACE INTO memory_stores(user_id, store_id) VALUES(?,?)", (user_id, store_id))
+
+
+def subscription_counts() -> dict[tuple[str, str], int]:
+    """(plan, subscription_status) -> number of users, for revenue figures on the admin page."""
+    with connect() as c:
+        return {(r["plan"], r["subscription_status"] or ""): r["n"] for r in c.execute(
+            "SELECT plan, subscription_status, COUNT(*) n FROM users GROUP BY plan, subscription_status").fetchall()}
+
+
+def backup_to(target: Path) -> None:
+    """Consistent copy of the database using SQLite's online backup (safe while the app is running)."""
+    tmp = target.with_suffix(".tmp")
+    with connect() as c:
+        dst = sqlite3.connect(tmp)
+        try:
+            c.backup(dst)
+        finally:
+            dst.close()
+    tmp.replace(target)

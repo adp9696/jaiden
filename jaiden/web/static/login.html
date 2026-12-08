@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · Jaiden</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/site.css">
+  <script>try { const t = localStorage.getItem("jaiden-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+</head>
+<body class="site">
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden</b></a>
+  </div>
+</header>
+
+<main class="auth">
+  <div class="auth-card">
+    <h1 id="title">Welcome back</h1>
+    <p class="sub" id="sub">Log in to your research desk.</p>
+    <div class="msg" id="msg" role="alert" hidden></div>
+
+    <form id="form" novalidate>
+      <label id="emailRow">Email<input type="email" name="email" autocomplete="email" required></label>
+      <label id="pwRow">Password<input type="password" name="password" autocomplete="current-password" minlength="10" required></label>
+      <button type="button" class="forgot" id="forgotLink">Forgot password?</button>
+      <label class="check" id="ageRow" hidden><input type="checkbox" name="age_ok">
+        <span>I'm 21 or older and agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>. I understand Jaiden is research, not a guarantee.</span></label>
+      <button type="submit" class="btn solid" id="submit">Log in</button>
+    </form>
+
+    <div class="alt" id="alt"></div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const form = $("#form");
+  let mode = "login", token = "", plan = "";
+  const MODES = {
+    login: { title: "Welcome back", sub: "Log in to your research desk.", submit: "Log in",
+             alt: `New to Jaiden? <button type="button" data-go="signup">Create an account</button>` },
+    signup: { title: "Create your account", sub: "Start with 3 free questions a week. No card needed.", submit: "Create account",
+              alt: `Already have an account? <button type="button" data-go="login">Log in</button>` },
+    forgot: { title: "Reset your password", sub: "We'll email you a link to choose a new one.", submit: "Send reset link",
+              alt: `<button type="button" data-go="login">Back to log in</button>` },
+    reset: { title: "Choose a new password", sub: "At least 10 characters.", submit: "Save password", alt: "" },
+  };
+
+  function setMode(m) {
+    mode = m;
+    const c = MODES[m];
+    $("#title").textContent = c.title;
+    $("#sub").textContent = plan && m === "signup" ? `Create an account, then start your 7-day ${plan[0].toUpperCase() + plan.slice(1)} trial.` : c.sub;
+    $("#submit").textContent = c.submit;
+    $("#alt").innerHTML = c.alt;
+    $("#emailRow").hidden = m === "reset";
+    $("#pwRow").hidden = m === "forgot";
+    $("#ageRow").hidden = m !== "signup";
+    $("#forgotLink").hidden = m !== "login";
+    form.password.autocomplete = m === "login" ? "current-password" : "new-password";
+    $("#msg").hidden = true;
+    document.title = `${c.submit} · Jaiden`;
+  }
+  function say(text, ok = false) {
+    const el = $("#msg");
+    el.textContent = text; el.className = `msg ${ok ? "ok" : "err"}`; el.hidden = false;
+  }
+  async function post(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || "Something went wrong. Please try again.");
+    return data;
+  }
+  async function afterLogin() {
+    if (plan) {
+      try { const { url } = await post("/api/billing/checkout", { plan }); location.href = url; return; }
+      catch (e) { /* billing not ready: land in the app, which shows the plan options */ }
+    }
+    location.href = "/app";
+  }
+
+  document.addEventListener("click", (e) => {
+    const go = e.target.closest("[data-go]");
+    if (go) { history.replaceState(null, "", `#${go.dataset.go}${plan ? `&plan=${plan}` : ""}`); setMode(go.dataset.go); }
+  });
+  $("#forgotLink").addEventListener("click", () => setMode("forgot"));
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = form.email.value.trim(), password = form.password.value;
+    if (mode !== "reset" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return say("Enter a valid email address.");
+    if ((mode === "signup" || mode === "reset") && password.length < 10) return say("Use a password of at least 10 characters.");
+    if (mode === "signup" && !form.age_ok.checked) return say("Please confirm you're 21 or older and accept the Terms.");
+    const btn = $("#submit"); btn.disabled = true;
+    try {
+      if (mode === "login") { await post("/api/auth/login", { email, password }); await afterLogin(); }
+      else if (mode === "signup") { await post("/api/auth/signup", { email, password, age_ok: true }); await afterLogin(); }
+      else if (mode === "forgot") { await post("/api/auth/forgot", { email }); say("If that email has an account, a reset link is on its way. It works for one hour.", true); }
+      else { await post("/api/auth/reset", { token, password }); history.replaceState(null, "", "/login"); location.href = "/app"; }
+    } catch (err) { say(err.message); }
+    finally { btn.disabled = false; }
+  });
+
+  const hash = new URLSearchParams(location.hash.slice(1));
+  plan = ["pro", "sharp"].includes(hash.get("plan")) ? hash.get("plan") : "";
+  if (hash.has("reset")) { token = hash.get("reset"); setMode("reset"); }
+  else setMode(hash.has("signup") ? "signup" : "login");
+  (mode === "reset" ? form.password : form.email).focus();
+})();
+</script>
+</body>
+</html>

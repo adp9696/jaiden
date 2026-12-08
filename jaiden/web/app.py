@@ -1,18 +1,24 @@
-"""Jaiden web app: chat (SSE), profile, bet tracker, and a direct-tool Trend Lab."""
+"""Jaiden web app: chat (SSE), profile, bet tracker; in saas mode also accounts, plans, billing and admin.
+
+Local mode (the default) is the single-user app for your own PC: no sign-in, everything belongs to "default".
+Saas mode (JAIDEN_MODE=saas) adds sign-up/login, per-plan question caps and Stripe subscriptions.
+"""
 from __future__ import annotations
 
 import json
 import logging
+import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from jaiden import config, scheduler
+from jaiden import auth, billing, config, plans, scheduler
 from jaiden import tools as tool_pkg
 from jaiden.agent import runner
 from jaiden.analytics import odds_math as om
@@ -20,12 +26,16 @@ from jaiden.data import odds_api
 from jaiden.store import db
 
 logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("jaiden.web")
 STATIC = Path(__file__).with_name("static")
-USER = "default"
+LOCAL_USER: dict[str, Any] = {"id": "default", "email": "", "is_admin": 1, "plan": "local"}
 # Tools the browser may call directly (no LLM) - read-only research plus the user's own data.
 DIRECT_TOOLS = {"team_trends", "scan_slate", "player_prop_analysis", "get_odds", "find_edges", "line_movement",
                 "matchup_report", "injuries", "weather", "schedule", "bankroll_calc", "my_performance",
                 "odds_api_credits"}
+# With paying customers, direct calls stay cheap: no odds-credit or heavy research tools outside a counted question.
+SAAS_DIRECT_TOOLS = {"schedule", "bankroll_calc", "my_performance"}
+PUBLIC_PAGES = {"/terms": "terms.html", "/privacy": "privacy.html", "/responsible-gambling": "responsible-gambling.html"}
 
 
 @asynccontextmanager
@@ -40,15 +50,44 @@ app = FastAPI(title="Jaiden", lifespan=lifespan)
 
 
 @app.middleware("http")
-async def revalidate_pages(request: Request, call_next):
-    """Make browsers check for a newer page and newer static files on every load, so updates show up right away."""
+async def guard_and_revalidate(request: Request, call_next):
+    """CSRF origin check for the API in saas mode, and no-cache on pages so updates show up right away."""
+    path = request.url.path
+    if config.SAAS and path.startswith("/api/") and path != "/api/stripe/webhook":
+        try:
+            auth.check_origin(request)
+        except HTTPException as e:
+            return JSONResponse({"detail": e.detail}, status_code=e.status_code)
     response = await call_next(request)
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
+    if not path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+def current_user(request: Request) -> dict[str, Any]:
+    if not config.SAAS:
+        return LOCAL_USER
+    user = auth.user_from_request(request)
+    if not user:
+        raise HTTPException(401, "Please log in.")
+    return user
+
+
+def admin_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if not user.get("is_admin"):
+        raise HTTPException(403, "Admins only.")
+    return user
+
+
+def _own_chat(chat_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    chat = db.get_chat(chat_id)
+    if not chat or chat["user_id"] != user["id"]:
+        raise HTTPException(404, "Chat not found.")
+    return chat
+
+
+# ------------------------------------------------------------------ request bodies
 class ChatIn(BaseModel):
     message: str
     chat_id: str | None = None
@@ -74,96 +113,275 @@ class SettleIn(BaseModel):
     closing_line: float | None = None
 
 
+class SignupIn(BaseModel):
+    email: str
+    password: str
+    age_ok: bool = False
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class ForgotIn(BaseModel):
+    email: str
+
+
+class ResetIn(BaseModel):
+    token: str
+    password: str
+
+
+class CheckoutIn(BaseModel):
+    plan: str
+
+
+# ------------------------------------------------------------------ pages
+def _page(name: str) -> FileResponse:
+    return FileResponse(STATIC / name)
+
+
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+    return _page("landing.html" if config.SAAS else "index.html")
 
 
+@app.get("/app", response_model=None)
+def app_page(request: Request) -> Response:
+    if config.SAAS and not auth.user_from_request(request):
+        return RedirectResponse("/login", status_code=303)
+    return _page("index.html")
+
+
+@app.get("/login", response_model=None)
+def login_page() -> Response:
+    if not config.SAAS:
+        return RedirectResponse("/", status_code=303)
+    return _page("login.html")
+
+
+@app.get("/admin", response_model=None)
+def admin_page(request: Request) -> Response:
+    user = auth.user_from_request(request) if config.SAAS else LOCAL_USER
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    if not user.get("is_admin"):
+        raise HTTPException(404, "Not found")
+    return _page("admin.html")
+
+
+for _route, _file in PUBLIC_PAGES.items():
+    app.add_api_route(_route, (lambda f=_file: _page(f)), methods=["GET"], include_in_schema=False)
+
+
+# ------------------------------------------------------------------ accounts
+def _me(user: dict[str, Any]) -> dict[str, Any]:
+    if not config.SAAS:
+        return {"mode": "local", "user": None, "usage": None, "plans": [], "billing": False}
+    return {"mode": "saas", "user": auth.public_user(user), "usage": plans.usage(user), "plans": plans.public_plans(),
+            "billing": bool(config.STRIPE_SECRET_KEY)}
+
+
+@app.post("/api/auth/signup")
+def signup(body: SignupIn, request: Request, response: Response) -> dict[str, Any]:
+    _saas_only()
+    return _me(auth.signup(request, response, body.email, body.password, body.age_ok))
+
+
+@app.post("/api/auth/login")
+def login(body: LoginIn, request: Request, response: Response) -> dict[str, Any]:
+    _saas_only()
+    return _me(auth.login(request, response, body.email, body.password))
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response) -> dict[str, bool]:
+    auth.end_session(request, response)
+    return {"ok": True}
+
+
+@app.post("/api/auth/forgot")
+def forgot(body: ForgotIn, request: Request) -> dict[str, bool]:
+    _saas_only()
+    auth.request_reset(request, body.email)
+    return {"ok": True}
+
+
+@app.post("/api/auth/reset")
+def reset(body: ResetIn, response: Response) -> dict[str, Any]:
+    _saas_only()
+    return _me(auth.reset_password(response, body.token, body.password))
+
+
+@app.get("/api/me")
+def me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return _me(user)
+
+
+@app.get("/api/plans")
+def plan_list() -> list[dict[str, Any]]:
+    return plans.public_plans()
+
+
+def _saas_only() -> None:
+    if not config.SAAS:
+        raise HTTPException(404, "Accounts are only used when JAIDEN_MODE=saas.")
+
+
+# ------------------------------------------------------------------ billing
+@app.post("/api/billing/checkout")
+def checkout(body: CheckoutIn, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
+    _saas_only()
+    return {"url": billing.checkout_url(user, body.plan)}
+
+
+@app.post("/api/billing/portal")
+def portal(user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
+    _saas_only()
+    return {"url": billing.portal_url(user)}
+
+
+@app.post("/api/stripe/webhook")
+async def stripe_webhook(request: Request) -> dict[str, Any]:
+    return billing.handle_webhook(await request.body(), request.headers.get("stripe-signature"))
+
+
+# ------------------------------------------------------------------ status
 @app.get("/api/status")
-def status() -> dict[str, Any]:
-    provisioned = config.IDS_PATH.exists()
-    return {
-        "provisioned": provisioned,
-        "model": config.MODEL,
+def status(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "provisioned": bool(config.IDS_JSON) or config.IDS_PATH.exists(),
         "odds_api_key": bool(config.ODDS_API_KEY),
-        "odds_credits": odds_api.credits(),
         "snapshots": bool(config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY),
-        "tools": sorted(tool_pkg.TOOLS),
     }
+    if user.get("is_admin"):  # operator details stay out of customers' browsers
+        out.update(odds_credits=odds_api.credits(), tools=sorted(tool_pkg.TOOLS))
+    return out
 
 
-@app.post("/api/chat")
-def chat(body: ChatIn) -> StreamingResponse:
-    if not body.message.strip():
+# ------------------------------------------------------------------ chat
+_turns: set[str] = set()
+_turns_lock = threading.Lock()
+
+
+def _claim_turn(user_id: str) -> bool:
+    with _turns_lock:
+        if user_id in _turns:
+            return False
+        _turns.add(user_id)
+        return True
+
+
+def _release_turn(user_id: str) -> None:
+    with _turns_lock:
+        _turns.discard(user_id)
+
+
+@app.post("/api/chat", response_model=None)
+def chat(body: ChatIn, user: dict[str, Any] = Depends(current_user)) -> Response:
+    text = body.message.strip()
+    if not text:
         raise HTTPException(400, "empty message")
+    if len(text) > 4000:
+        raise HTTPException(400, "That message is too long. Keep it under 4,000 characters.")
+    chat_id = body.chat_id
+    existing = db.get_chat(chat_id) if chat_id else None
+    if existing and existing["user_id"] != user["id"]:
+        raise HTTPException(404, "Chat not found.")
+    plan_key, agent_key = "local", config.LOCAL_AGENT
+    if config.SAAS:
+        try:
+            plan = plans.check_can_ask(user)
+        except plans.LimitReached as e:
+            return JSONResponse({"detail": str(e), "limit": True, "plan": e.plan}, status_code=402)
+        plan_key, agent_key = plan.key, plan.agent
+        if existing and existing.get("agent") == "opus" and agent_key != "opus":
+            raise HTTPException(409, "This chat was started on the Sharp plan. Start a new chat to keep going.")
+    if not _claim_turn(user["id"]):
+        raise HTTPException(429, "Jaiden is still working on your last question.")
 
     def gen():
-        for ev in runner.run_turn(body.chat_id, body.message.strip(), USER):
-            yield f"data: {json.dumps(ev)}\n\n"
+        current, counted = chat_id, False
+        try:
+            for ev in runner.run_turn(chat_id, text, user["id"], agent_key):
+                if ev["type"] == "chat":
+                    current = ev["chat_id"]
+                elif not counted and ev["type"] in ("message_start", "delta", "message", "tool_start", "thinking"):
+                    # Count the question once the agent is actually working, so a failed start costs nothing.
+                    db.record_question(user["id"], current, plan_key, agent_key)
+                    counted = True
+                yield f"data: {json.dumps(ev)}\n\n"
+        finally:
+            _release_turn(user["id"])
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/chats/{chat_id}/interrupt")
-def interrupt(chat_id: str) -> dict[str, bool]:
+def interrupt(chat_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, bool]:
+    _own_chat(chat_id, user)
     return {"ok": runner.interrupt(chat_id)}
 
 
 @app.get("/api/chats")
-def chats() -> list[dict[str, Any]]:
-    return db.list_chats(USER)
+def chats(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    return [{k: c[k] for k in ("chat_id", "title", "created_at")} for c in db.list_chats(user["id"])]
 
 
 @app.get("/api/chats/{chat_id}/messages")
-def messages(chat_id: str) -> list[dict[str, Any]]:
+def messages(chat_id: str, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    _own_chat(chat_id, user)
     return db.get_messages(chat_id)
 
 
+# ------------------------------------------------------------------ profile + bets
 @app.get("/api/profile")
-def get_profile() -> dict[str, Any]:
-    return db.get_profile(USER)
+def get_profile(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return db.get_profile(user["id"])
 
 
 @app.put("/api/profile")
-def put_profile(changes: dict[str, Any]) -> dict[str, Any]:
-    return db.update_profile(changes, USER)
+def put_profile(changes: dict[str, Any], user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return db.update_profile(changes, user["id"])
 
 
 @app.get("/api/bets")
-def bets() -> list[dict[str, Any]]:
-    return db.list_bets(USER)
+def bets(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    return db.list_bets(user["id"])
 
 
 @app.post("/api/bets")
-def add_bet(bet: BetIn) -> dict[str, Any]:
-    return {"id": db.add_bet(bet.model_dump(exclude_none=True), USER)}
+def add_bet(bet: BetIn, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return {"id": db.add_bet(bet.model_dump(exclude_none=True), user["id"])}
 
 
 @app.post("/api/bets/{bet_id}/settle")
-def settle(bet_id: int, body: SettleIn) -> dict[str, Any]:
-    text, err = tool_pkg.run("settle_bet", {"bet_id": bet_id, **body.model_dump(exclude_none=True)}, USER)
+def settle(bet_id: int, body: SettleIn, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    text, err = tool_pkg.run("settle_bet", {"bet_id": bet_id, **body.model_dump(exclude_none=True)}, user["id"])
     if err:
         raise HTTPException(400, json.loads(text)["error"])
     return json.loads(text)
 
 
 @app.delete("/api/bets/{bet_id}")
-def delete_bet(bet_id: int) -> dict[str, bool]:
-    return {"deleted": db.delete_bet(bet_id, USER)}
+def delete_bet(bet_id: int, user: dict[str, Any] = Depends(current_user)) -> dict[str, bool]:
+    return {"deleted": db.delete_bet(bet_id, user["id"])}
 
 
 @app.get("/api/performance")
-def performance() -> dict[str, Any]:
-    text, _ = tool_pkg.run("my_performance", {}, USER)
+def performance(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    text, _ = tool_pkg.run("my_performance", {}, user["id"])
     return json.loads(text)
 
 
 @app.post("/api/tools/{name}")
-def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    if name not in DIRECT_TOOLS:
+def call_tool(name: str, args: dict[str, Any], user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    allowed = SAAS_DIRECT_TOOLS if config.SAAS and not user.get("is_admin") else DIRECT_TOOLS
+    if name not in allowed:
         raise HTTPException(404, "tool not available directly")
-    text, err = tool_pkg.run(name, args, USER)
+    text, err = tool_pkg.run(name, args, user["id"])
     data = json.loads(text)
     if err:
         raise HTTPException(400, data.get("error", "tool failed"))
@@ -173,3 +391,33 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/odds/convert")
 def convert(odds: int) -> dict[str, Any]:
     return {"decimal": om.american_to_decimal(odds), "implied_prob": om.implied_prob(odds)}
+
+
+# ------------------------------------------------------------------ admin
+@app.get("/api/admin/summary")
+def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+    month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+    subs = db.subscription_counts()
+    paying = {p: subs.get((p, "active"), 0) for p in plans.PAID}
+    trialing = {p: subs.get((p, "trialing"), 0) for p in plans.PAID}
+    by_agent_month = db.questions_by_agent(month)
+    spend = {a: round(n * config.EST_COST_PER_QUESTION.get(a, 0.35), 2) for a, n in by_agent_month.items()}
+    users = []
+    for u in db.list_users(50):
+        full = db.get_user(u["id"]) or u
+        use = plans.usage(full, now)
+        users.append({**u, "effective_plan": use["plan"], "used": use["used"], "limit": use["limit"]})
+    return {
+        "plans": db.plan_counts(), "paying": paying, "trialing": trialing,
+        "mrr": sum(plans.PLANS[p].price * n for p, n in paying.items()),
+        "questions": {"today": db.count_questions(None, day), "month": db.count_questions(None, month),
+                      "last_7_days": db.count_questions(None, (now - timedelta(days=7)).isoformat(timespec="seconds")),
+                      "month_by_model": by_agent_month},
+        "est_ai_spend_month": spend, "est_ai_spend_month_total": round(sum(spend.values()), 2),
+        "cost_per_question": config.EST_COST_PER_QUESTION,
+        "daily_question_limit": config.DAILY_QUESTION_LIMIT,
+        "odds_credits": odds_api.credits(),
+        "users": users,
+    }

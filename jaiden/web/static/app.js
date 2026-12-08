@@ -15,11 +15,13 @@ const ICON = {
 let chatId = null;
 let busy = false;
 let profile = {};
+let me = null;   // {mode, user, usage, plans, billing} from /api/me
 
 /* ---------------- shared helpers ---------------- */
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && me?.mode === "saas") { location.href = "/login"; throw new Error("Please log in."); }
   if (!r.ok) throw new Error(data.detail || r.statusText);
   return data;
 }
@@ -78,6 +80,10 @@ async function loadStatus() {
     const s = await api("/api/status");
     const c = s.odds_credits || {};
     const row = (ok, text, off = "var(--bad)") => `<div><span class="dot" style="background:${ok ? "var(--good)" : off}"></span>${text}</div>`;
+    if (me?.mode === "saas" && !me.user?.is_admin) {
+      $("#status").innerHTML = row(s.provisioned && s.odds_api_key, s.provisioned && s.odds_api_key ? "All systems live" : "Limited: some data is offline", "#d98b10");
+      return;
+    }
     $("#status").innerHTML =
       row(s.provisioned, s.provisioned ? "Agent ready" : "Run scripts/provision.py") +
       row(s.odds_api_key, s.odds_api_key ? `${c.remaining ?? "?"} odds credits left` : "Live odds off (no key)") +
@@ -318,6 +324,14 @@ async function send(text) {
 
   try {
     const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, chat_id: chatId }) });
+    if (res.status === 401 && me?.mode === "saas") { location.href = "/login"; return; }
+    if (res.status === 402) {
+      const data = await res.json().catch(() => ({}));
+      bubble.innerHTML = limitCard(data.detail || "You're out of questions on your plan.", data.plan);
+      parts.set("limit", "");
+      el.scrollIntoView({ block: "end" });
+      return;
+    }
     if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -367,6 +381,7 @@ async function send(text) {
     if (!parts.size && !$(".error", bubble)) bubble.innerHTML = `<p class="error">No response.</p>`;
     busy = false; $("#send").disabled = false; $("#stop").hidden = true;
     loadStatus();
+    loadMe();
   }
 }
 
@@ -489,11 +504,92 @@ $("#profileForm").addEventListener("submit", async (e) => {
   toast("Profile saved");
 });
 
+/* ---------------- account, usage and billing (hosted version) ---------------- */
+const PLAN_ORDER = ["free", "pro", "sharp"];
+function renderAccount() {
+  const box = $("#account");
+  if (!me || me.mode !== "saas" || !me.user) { box.hidden = true; return; }
+  const u = me.usage;
+  box.hidden = false;
+  $("#legalLinks").hidden = false;
+  $("#planName").textContent = u.plan_name + (u.status === "trialing" ? " trial" : "");
+  $("#acctEmail").textContent = me.user.email;
+  $("#acctEmail").title = me.user.email;
+  const pct = u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0;
+  $("#meterFill").style.width = `${pct}%`;
+  $("#meter").classList.toggle("low", u.remaining > 0 && u.remaining <= Math.max(1, Math.ceil(u.limit * 0.1)));
+  $("#meter").classList.toggle("out", u.remaining <= 0);
+  $("#meter").setAttribute("aria-valuenow", String(u.used));
+  $("#meter").setAttribute("aria-valuemax", String(u.limit));
+  const reset = u.resets_at ? ` · resets ${new Date(u.resets_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
+  $("#meterText").textContent = `${u.used} of ${u.limit} questions this ${u.period}${reset}`;
+  const top = u.plan === "sharp";
+  $("#upgradeBtn").hidden = top || !me.billing;
+  $("#upgradeBtn").textContent = u.plan === "free" ? (u.had_trial ? "Upgrade" : "Try Pro free for 7 days") : "Upgrade to Sharp";
+  $("#billingBtn").hidden = u.plan === "free" && !u.status;
+  $("#adminLink").hidden = !me.user.is_admin;
+}
+async function loadMe() {
+  try { me = await api("/api/me"); } catch { me = me || { mode: "local" }; }
+  renderAccount();
+  return me;
+}
+function limitCard(message, plan) {
+  const can = me?.billing && plan !== "sharp" && plan !== "service";
+  return `<div class="limit-card"><p>${esc(message)}</p>${can ? `<div class="row">
+    <button type="button" class="primary-btn" data-plans>See plans</button></div>` : ""}</div>`;
+}
+function openPlans() {
+  const plans = me?.plans || [], cur = me?.usage?.plan || "free";
+  const trial = !me?.usage?.had_trial;
+  $("#plansSub").textContent = trial ? "Paid plans start with a 7-day free trial. Cancel anytime." : "Cancel anytime from Manage billing.";
+  $("#pdPlans").innerHTML = plans.filter((p) => p.price).map((p) => `
+    <div class="pd-plan${p.key === "pro" ? " pop" : ""}">
+      <h3>${esc(p.name)}</h3>
+      <div class="price">$${p.price}<small> / month</small></div>
+      <p>${p.questions} questions a ${esc(p.period)}. ${esc(p.blurb)}.</p>
+      ${p.key === cur ? `<div class="current">Your current plan</div>`
+        : `<button type="button" class="primary" data-checkout="${esc(p.key)}">${trial && cur === "free" ? "Start 7-day trial" : `Switch to ${esc(p.name)}`}</button>`}
+    </div>`).join("");
+  $("#plansDialog").showModal();
+}
+async function checkout(plan, btn) {
+  if (btn) btn.disabled = true;
+  try { const { url } = await api("/api/billing/checkout", { method: "POST", body: JSON.stringify({ plan }) }); location.href = url; }
+  catch (e) { toast(e.message); if (btn) btn.disabled = false; }
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-plans]")) openPlans();
+  const c = e.target.closest("[data-checkout]");
+  if (c) checkout(c.dataset.checkout, c);
+});
+$("#upgradeBtn").addEventListener("click", () => {
+  const u = me?.usage;
+  if (u && u.plan !== "free" && u.status) return $("#billingBtn").click();  // paid plan changes happen in Stripe's portal
+  openPlans();
+});
+$("#billingBtn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try { const { url } = await api("/api/billing/portal", { method: "POST" }); location.href = url; }
+  catch (err) { toast(err.message); e.target.disabled = false; }
+});
+$("#logoutBtn").addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+  location.href = "/";
+});
+
 /* ---------------- boot ---------------- */
 (async () => {
+  await loadMe();
+  const billing = new URLSearchParams(location.search).get("billing");
+  if (billing) {
+    history.replaceState(null, "", location.pathname);
+    if (billing === "success") toast(me?.usage?.status === "trialing" ? "Your trial has started. Enjoy!" : "You're all set. Thanks!");
+    if (billing === "success" && me?.usage?.plan === "free") setTimeout(loadMe, 2500);  // the webhook can land a moment later
+  }
   try { profile = await api("/api/profile"); } catch { profile = {}; }
   renderGreeting();
   loadSlate().catch(() => ($("#slate").hidden = true));
+  loadStatus();
+  loadHistory();
 })();
-loadStatus();
-loadHistory();
