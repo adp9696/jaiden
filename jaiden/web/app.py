@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -37,6 +37,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Jaiden", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def revalidate_pages(request: Request, call_next):
+    """Make browsers check for a newer page and newer static files on every load, so updates show up right away."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
