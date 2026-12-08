@@ -315,6 +315,7 @@ async function send(text) {
   const trail = $(".trail", el), steps = $(".steps", trail), bubble = $(".bubble", el);
   const working = startWorking(el);
   const parts = new Map(); // message id -> text
+  let finished = false; // the server sent "done" (otherwise the connection dropped)
   const render = () => {
     const raw = [...parts.values()].join("\n\n");
     el.raw = raw;
@@ -347,6 +348,7 @@ async function send(text) {
         const ev = JSON.parse(line.slice(6));
         if (ev.type === "chat") { const isNew = chatId !== ev.chat_id; chatId = ev.chat_id; if (isNew) loadHistory(); }
         else if (ev.type === "message_start") { parts.set(ev.id, ""); }
+        else if (ev.type === "done") { finished = true; }
         else if (ev.type === "delta") { parts.set(ev.id, (parts.get(ev.id) || "") + ev.text); render(); }
         else if (ev.type === "message") { parts.set(ev.id, ev.text); render(); }
         else if (ev.type === "tool_start") {
@@ -378,7 +380,7 @@ async function send(text) {
       trail.open = false;
       $(".t", trail).textContent = `Researched with ${n} tool${n === 1 ? "" : "s"}`;
     }
-    if (!parts.size && !$(".error", bubble)) bubble.innerHTML = `<p class="error">No response.</p>`;
+    if (!parts.size && !$(".error", bubble)) bubble.innerHTML = `<p class="error">${finished ? "No response." : "The connection dropped before Jaiden finished. Reload this chat in a minute to see the answer, or ask again."}</p>`;
     busy = false; $("#send").disabled = false; $("#stop").hidden = true;
     loadStatus();
     loadMe();

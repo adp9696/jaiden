@@ -4,13 +4,19 @@ Flow per turn (stream-first): open the session's SSE stream with live message pr
 send the user message, then relay events. `agent.custom_tool_use` calls are executed
 locally (tools/*) in a small thread pool and answered with `user.custom_tool_result`.
 The turn ends when the session goes idle for any reason other than `requires_action`.
+
+The SSE stream has no replay and can close while a slow tool runs. When it ends early, Jaiden reopens
+it, reads the turn's events so far from the history endpoint, skips the ones already handled (by
+event id) and carries on, so a long research step never loses the answer.
 """
 from __future__ import annotations
 
 import json
+import logging
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 from jaiden import config
@@ -30,6 +36,9 @@ TOOL_LABELS = {
 }
 
 _pool = ThreadPoolExecutor(max_workers=6)
+log = logging.getLogger("jaiden.agent")
+TURN_TIMEOUT = 15 * 60  # seconds a single question may take in total
+MAX_RECONNECTS = 8
 
 
 class NotProvisioned(RuntimeError):
@@ -152,53 +161,101 @@ def run_turn(chat_id: str | None, text: str, user_id: str = "default",
     message = f"[Current local time: {stamp}]\n\n{text}"
 
     final_texts: list[str] = []
-    try:
-        with client.beta.sessions.events.stream(session_id=session_id, event_deltas=["agent.message"]) as stream:
-            client.beta.sessions.events.send(
-                session_id=session_id,
-                events=[{"type": "user.message", "content": [{"type": "text", "text": message}]}],
-            )
-            for ev in stream:
-                t = ev.type
-                if t == "event_start" and getattr(ev.event, "type", "") == "agent.message":
-                    yield {"type": "message_start", "id": ev.event.id}
-                elif t == "event_delta":
-                    c = getattr(ev.delta, "content", None)
-                    if c is not None and getattr(c, "type", "") == "text":
-                        yield {"type": "delta", "id": ev.event_id, "text": c.text}
-                elif t == "agent.message":
-                    body = "".join(b.text for b in ev.content if getattr(b, "type", "") == "text")
-                    final_texts.append(body)
-                    yield {"type": "message", "id": ev.id, "text": body}
-                elif t == "agent.thinking":
-                    yield {"type": "thinking"}
-                elif t == "agent.custom_tool_use":
-                    yield {"type": "tool_start", "id": ev.id, "name": ev.name,
-                           "label": TOOL_LABELS.get(ev.name, ev.name), "detail": _summarize_input(ev.name, ev.input)}
-                    _pool.submit(_answer_tool, session_id, ev.id, ev.name, dict(ev.input), user_id)
-                elif t == "user.custom_tool_result":
-                    yield {"type": "tool_end", "id": ev.custom_tool_use_id, "error": bool(getattr(ev, "is_error", False))}
-                elif t in ("agent.tool_use", "agent.mcp_tool_use"):
-                    yield {"type": "tool_start", "id": ev.id, "name": ev.name,
-                           "label": TOOL_LABELS.get(ev.name, ev.name), "detail": _summarize_input(ev.name, ev.input or {})}
-                    if getattr(ev, "evaluated_permission", None) == "ask":
-                        allow = ev.name in READ_ONLY_BUILTINS
-                        client.beta.sessions.events.send(session_id=session_id, events=[{
-                            "type": "user.tool_confirmation", "tool_use_id": ev.id, "result": "allow" if allow else "deny",
-                        }])
-                elif t in ("agent.tool_result", "agent.mcp_tool_result"):
-                    yield {"type": "tool_end", "id": ev.tool_use_id, "error": bool(getattr(ev, "is_error", False))}
-                elif t == "session.error":
-                    err = getattr(ev, "error", None)
-                    yield {"type": "error", "message": getattr(err, "message", None) or str(err)}
-                elif t == "session.status_idle":
-                    if ev.stop_reason.type != "requires_action":
-                        break
-                elif t == "session.status_terminated":
-                    yield {"type": "error", "message": "The session ended. Start a new chat."}
-                    break
-    except Exception as e:
-        yield {"type": "error", "message": f"Stream error: {type(e).__name__}: {e}"}
+    seen: set[str] = set()
+    state = {"done": False, "errored": False}
+
+    def handle(ev: Any) -> list[dict[str, Any]]:
+        """Translate one session event into UI events (and act on tool calls). Idempotent by event id."""
+        t = ev.type
+        eid = getattr(ev, "id", None)
+        if t in ("session.status_idle", "session.status_terminated"):
+            if t == "session.status_terminated":
+                state["done"] = True
+                if eid in seen:
+                    return []
+                seen.add(eid)
+                return [{"type": "error", "message": "The session ended. Start a new chat."}]
+            if ev.stop_reason.type != "requires_action":
+                state["done"] = True
+            return []
+        if eid is not None and t not in ("event_start", "event_delta"):
+            if eid in seen:
+                return []
+            seen.add(eid)
+        if t == "event_start" and getattr(ev.event, "type", "") == "agent.message":
+            return [{"type": "message_start", "id": ev.event.id}]
+        if t == "event_delta":
+            c = getattr(ev.delta, "content", None)
+            if c is not None and getattr(c, "type", "") == "text":
+                return [{"type": "delta", "id": ev.event_id, "text": c.text}]
+            return []
+        if t == "agent.message":
+            body = "".join(b.text for b in ev.content if getattr(b, "type", "") == "text")
+            final_texts.append(body)
+            return [{"type": "message", "id": ev.id, "text": body}]
+        if t == "agent.thinking":
+            return [{"type": "thinking"}]
+        if t == "agent.custom_tool_use":
+            _pool.submit(_answer_tool, session_id, ev.id, ev.name, dict(ev.input), user_id)
+            return [{"type": "tool_start", "id": ev.id, "name": ev.name,
+                     "label": TOOL_LABELS.get(ev.name, ev.name), "detail": _summarize_input(ev.name, ev.input)}]
+        if t == "user.custom_tool_result":
+            return [{"type": "tool_end", "id": ev.custom_tool_use_id, "error": bool(getattr(ev, "is_error", False))}]
+        if t in ("agent.tool_use", "agent.mcp_tool_use"):
+            if getattr(ev, "evaluated_permission", None) == "ask":
+                allow = ev.name in READ_ONLY_BUILTINS
+                client.beta.sessions.events.send(session_id=session_id, events=[{
+                    "type": "user.tool_confirmation", "tool_use_id": ev.id, "result": "allow" if allow else "deny",
+                }])
+            return [{"type": "tool_start", "id": ev.id, "name": ev.name,
+                     "label": TOOL_LABELS.get(ev.name, ev.name), "detail": _summarize_input(ev.name, ev.input or {})}]
+        if t in ("agent.tool_result", "agent.mcp_tool_result"):
+            return [{"type": "tool_end", "id": ev.tool_use_id, "error": bool(getattr(ev, "is_error", False))}]
+        if t == "session.error":
+            err = getattr(ev, "error", None)
+            state["errored"] = True
+            return [{"type": "error", "message": getattr(err, "message", None) or str(err)}]
+        return []
+
+    turn_start = datetime.now(timezone.utc) - timedelta(seconds=5)
+    deadline = time.monotonic() + TURN_TIMEOUT
+    sent, reconnects = False, 0
+    while not state["done"]:
+        try:
+            with client.beta.sessions.events.stream(session_id=session_id, event_deltas=["agent.message"]) as stream:
+                if not sent:
+                    client.beta.sessions.events.send(
+                        session_id=session_id,
+                        events=[{"type": "user.message", "content": [{"type": "text", "text": message}]}],
+                    )
+                    sent = True
+                else:  # catch up on anything that happened while the stream was closed
+                    for ev in client.beta.sessions.events.list(session_id=session_id, created_at_gte=turn_start,
+                                                               order="asc"):
+                        yield from handle(ev)
+                        if state["done"]:
+                            break
+                if not state["done"]:
+                    for ev in stream:
+                        yield from handle(ev)
+                        if state["done"]:
+                            break
+        except Exception as e:
+            if not sent:
+                yield {"type": "error", "message": f"Could not reach Jaiden: {type(e).__name__}: {e}"}
+                break
+            log.warning("session %s stream failed (%s: %s); reconnecting", session_id, type(e).__name__, e)
+        if state["done"]:
+            break
+        reconnects += 1
+        if reconnects > MAX_RECONNECTS or time.monotonic() > deadline:
+            yield {"type": "error", "message": "Jaiden lost its connection before finishing. Ask again: the research "
+                                               "it already did is cached, so it will be quicker."}
+            break
+        log.info("session %s stream closed mid-turn; reconnecting (%d)", session_id, reconnects)
+        time.sleep(min(2 * reconnects, 10))
+    if not final_texts and state["done"] and not state["errored"]:
+        yield {"type": "error", "message": "Jaiden finished without writing an answer. Try asking again."}
     if final_texts:
         db.add_message(chat_id, "assistant", "\n\n".join(final_texts))
     yield {"type": "done"}

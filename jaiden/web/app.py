@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -35,6 +36,7 @@ DIRECT_TOOLS = {"team_trends", "scan_slate", "player_prop_analysis", "get_odds",
                 "odds_api_credits"}
 # With paying customers, direct calls stay cheap: no odds-credit or heavy research tools outside a counted question.
 SAAS_DIRECT_TOOLS = {"schedule", "bankroll_calc", "my_performance"}
+KEEPALIVE_SECONDS = 15
 PUBLIC_PAGES = {"/terms": "terms.html", "/privacy": "privacy.html", "/responsible-gambling": "responsible-gambling.html"}
 
 
@@ -307,7 +309,10 @@ def chat(body: ChatIn, user: dict[str, Any] = Depends(current_user)) -> Response
     if not _claim_turn(user["id"]):
         raise HTTPException(429, "Jaiden is still working on your last question.")
 
-    def gen():
+    events: queue.Queue = queue.Queue()
+
+    def work():
+        # Runs to the end even if the browser goes away, so the answer is still saved to the chat.
         current, counted = chat_id, False
         try:
             for ev in runner.run_turn(chat_id, text, user["id"], agent_key):
@@ -317,9 +322,26 @@ def chat(body: ChatIn, user: dict[str, Any] = Depends(current_user)) -> Response
                     # Count the question once the agent is actually working, so a failed start costs nothing.
                     db.record_question(user["id"], current, plan_key, agent_key)
                     counted = True
-                yield f"data: {json.dumps(ev)}\n\n"
+                events.put(ev)
+        except Exception as e:  # pragma: no cover - logged and shown
+            log.exception("chat turn failed")
+            events.put({"type": "error", "message": f"{type(e).__name__}: {e}"})
         finally:
             _release_turn(user["id"])
+            events.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def gen():
+        while True:
+            try:
+                ev = events.get(timeout=KEEPALIVE_SECONDS)
+            except queue.Empty:
+                yield ": keepalive\n\n"  # keeps proxies from closing a quiet connection during slow research
+                continue
+            if ev is None:
+                return
+            yield f"data: {json.dumps(ev)}\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

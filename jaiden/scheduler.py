@@ -79,6 +79,17 @@ def backfill_lines() -> dict[str, int]:
     return out
 
 
+def warm_history() -> None:
+    """Build each league's games table ahead of time so the first trend or matchup question is quick."""
+    from jaiden.data import history
+
+    for sport in config.SPORTS:
+        try:
+            history.games(sport)
+        except Exception as e:  # pragma: no cover - logged for the operator
+            log.warning("history warm-up failed for %s: %s", sport, e)
+
+
 def backup_db() -> str | None:
     """Copy the live database to a second file next to it (hosted version, nightly)."""
     target = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
@@ -100,6 +111,9 @@ def start():
     # historical lines: a few batches overnight until every season is filled in, then it costs nothing
     for hour in (2, 3, 5):
         sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)
+    sched.add_job(warm_history, "cron", hour=6, minute=7, id="warm_history", replace_existing=True)
+    if config.SAAS:  # also right after a deploy
+        sched.add_job(warm_history, "date", run_date=datetime.now(timezone.utc) + timedelta(seconds=20), id="warm_now")
     if config.SAAS:
         sched.add_job(backup_db, "cron", hour=4, minute=17, id="db_backup", replace_existing=True)
     if not snapshots:

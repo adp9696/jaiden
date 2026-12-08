@@ -127,3 +127,25 @@ def test_agent_fingerprint_and_stale_detection(monkeypatch):
     monkeypatch.setattr(config, "IDS_JSON", json.dumps(old))
     s = runner.agent_status()
     assert s["stale"] is True and "provision.py" in s["reason"]
+
+
+def test_run_turn_reconnects_when_stream_closes_mid_turn(monkeypatch, tmp_path):
+    ids = tmp_path / "ids.json"
+    ids.write_text(json.dumps({"environment_id": "env_1", "agent_id": "agent_1", "agent_version": 3}))
+    monkeypatch.setattr(config, "IDS_PATH", ids)
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+    tool = NS(type="agent.custom_tool_use", id="sevt_t1", name="bankroll_calc", input={"odds": -110, "win_prob": 0.56})
+    answer = NS(type="agent.message", id="sevt_m1", content=[NS(type="text", text="Pass at this price.")])
+    idle = NS(type="session.status_idle", id="sevt_i2", stop_reason=NS(type="end_turn"))
+    first = [NS(type="session.status_running"), tool]  # stream closes while the tool runs
+    history = [tool, NS(type="user.custom_tool_result", id="sevt_r1", custom_tool_use_id="sevt_t1", is_error=False),
+               answer, idle]
+    fake = FakeClient(first)
+    streams = iter([first, []])
+    fake.beta.sessions.events.stream = lambda session_id, event_deltas=None: FakeStream(next(streams))
+    fake.beta.sessions.events.list = lambda session_id, **kw: iter(history)
+    monkeypatch.setattr(runner, "_client", lambda: fake)
+    out = list(runner.run_turn(None, "Should I bet this?"))
+    assert [e for e in out if e["type"] == "message"][0]["text"] == "Pass at this price."
+    assert sum(e["type"] == "tool_start" for e in out) == 1  # the replayed tool call is not run twice
+    assert not any(e["type"] == "error" for e in out) and out[-1]["type"] == "done"
