@@ -55,6 +55,28 @@ def _agent_ref(ids: dict[str, Any], agent_key: str | None) -> tuple[str, dict[st
     return agent_key or config.LOCAL_AGENT, {"type": "agent", "id": ids["agent_id"], "version": ids["agent_version"]}
 
 
+def agent_status() -> dict[str, Any]:
+    """Whether the provisioned agent versions match the prompt and tools in the running code."""
+    from jaiden.agent.definition import definitions, fingerprint
+
+    try:
+        ids = _ids()
+    except (NotProvisioned, ValueError) as e:
+        return {"stale": True, "reason": str(e), "agents": {}}
+    stored = ids.get("agents") or {}
+    out: dict[str, Any] = {}
+    for key, d in definitions().items():
+        if key not in stored:
+            continue
+        want = fingerprint(d)
+        have = stored[key].get("fingerprint")
+        out[key] = {"version": stored[key].get("version"), "current": have == want}
+    stale = not out or not all(a["current"] for a in out.values())
+    return {"stale": stale, "agents": out,
+            "reason": "The agent prompt or tools changed since the agents were provisioned: run "
+                      "`py scripts/provision.py` and paste the new JAIDEN_IDS_JSON into Render." if stale else None}
+
+
 def _client():
     import anthropic
 

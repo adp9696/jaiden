@@ -1,6 +1,8 @@
 """Jaiden's Managed Agents definition: model, system prompt, built-in and custom tools."""
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,17 @@ def environment_config() -> dict[str, Any]:
             "allowed_hosts": config.WEB_HOSTS,
         },
     }
+
+
+def fingerprint(definition: dict[str, Any]) -> str:
+    """Short hash of what an agent version pins (model, prompt, tools); the display name is left out."""
+    body = {k: v for k, v in definition.items() if k != "name"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def definitions() -> dict[str, dict[str, Any]]:
+    """The agent per model key ("sonnet", "opus") as provision.py publishes them."""
+    return {key: agent_definition(model, name=f"Jaiden ({key})") for key, model in config.MODELS.items()}
 
 
 def agent_definition(model: str | None = None, name: str = "Jaiden") -> dict[str, Any]:

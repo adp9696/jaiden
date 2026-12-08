@@ -17,6 +17,7 @@
   <nav><a href="/app" class="btn ghost sm">Open app</a></nav>
 </div></header>
 <main class="admin wrap">
+  <div class="card" id="agentsWarn" hidden style="border-color:#d9a400;background:rgba(217,164,0,.12)"></div>
   <div class="grid" id="top"></div>
   <div class="grid" id="usage"></div>
   <div class="card">
@@ -37,6 +38,12 @@
   const paying = Object.values(d.paying).reduce((a, b) => a + b, 0);
   const trialing = Object.values(d.trialing).reduce((a, b) => a + b, 0);
   const c = d.odds_credits || {};
+  if (d.agents && d.agents.stale) {
+    const w = document.getElementById("agentsWarn");
+    w.innerHTML = `<b>Agents out of date.</b> <span class="s">${esc(d.agents.reason)}</span>`;
+    w.hidden = false;
+    w.style.display = "block";
+  }
   document.getElementById("top").innerHTML =
     tile("Monthly recurring revenue", money(d.mrr), `${d.paying.pro || 0} Pro · ${d.paying.sharp || 0} Sharp paying`) +
     tile("Users", users.toLocaleString(), `${paying} paying · ${trialing} in trial`) +

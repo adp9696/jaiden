@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jaiden import config  # noqa: E402
-from jaiden.agent.definition import agent_definition, environment_config  # noqa: E402
+from jaiden.agent.definition import definitions as agent_definitions, environment_config, fingerprint  # noqa: E402
 
 
 def load_ids() -> dict:
@@ -32,9 +32,10 @@ def main() -> None:
     ap.add_argument("--print", action="store_true", help="print the definition and exit")
     args = ap.parse_args()
 
-    definitions = {key: agent_definition(model, name=f"Jaiden ({key})") for key, model in config.MODELS.items()}
+    definitions = agent_definitions()
     if args.print:
-        print(json.dumps({"environment": environment_config(), "agents": definitions}, indent=2))
+        print(json.dumps({"environment": environment_config(), "agents": definitions,
+                          "fingerprints": {k: fingerprint(d) for k, d in definitions.items()}}, indent=2))
         return
 
     import anthropic
@@ -57,13 +58,14 @@ def main() -> None:
     if ids.get("agent_id") and "opus" not in agents:  # upgrade an older single-agent IDs file
         agents["opus"] = {"id": ids["agent_id"], "version": ids.get("agent_version")}
     for key, definition in definitions.items():
-        if agents.get(key, {}).get("id"):
-            agent = client.beta.agents.update(agents[key]["id"], **definition)
-            print(f"{key} agent updated: {agent.id} (version {agent.version})")
+        old = agents.get(key, {})
+        if old.get("id"):
+            agent = client.beta.agents.update(old["id"], **definition)
+            print(f"{key} agent updated: {agent.id} (version {old.get('version')} -> {agent.version})")
         else:
             agent = client.beta.agents.create(**definition)
             print(f"{key} agent created: {agent.id} (version {agent.version})")
-        agents[key] = {"id": agent.id, "version": agent.version}
+        agents[key] = {"id": agent.id, "version": agent.version, "fingerprint": fingerprint(definition)}
     ids.pop("agent_id", None)
     ids.pop("agent_version", None)
     save_ids(ids)

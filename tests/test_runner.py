@@ -108,3 +108,22 @@ def test_permission_ask_allows_only_read_only(monkeypatch, tmp_path):
     list(runner.run_turn(None, "hi"))
     confirms = {e[0]["tool_use_id"]: e[0]["result"] for e in fake.sent if e[0]["type"] == "user.tool_confirmation"}
     assert confirms == {"t1": "allow", "t2": "deny"}
+
+
+def test_agent_fingerprint_and_stale_detection(monkeypatch):
+    from jaiden.agent import definition
+
+    defs = definition.definitions()
+    fp = {k: definition.fingerprint(d) for k, d in defs.items()}
+    assert fp == {k: definition.fingerprint(d) for k, d in definition.definitions().items()}  # stable
+    changed = dict(defs["sonnet"], system=defs["sonnet"]["system"] + "\nextra")
+    assert definition.fingerprint(changed) != fp["sonnet"]
+
+    current = {"environment_id": "env", "agents": {k: {"id": k, "version": 3, "fingerprint": v} for k, v in fp.items()}}
+    monkeypatch.setattr(config, "IDS_JSON", json.dumps(current))
+    assert runner.agent_status()["stale"] is False
+
+    old = {"environment_id": "env", "agents": {k: {"id": k, "version": 2} for k in fp}}  # provisioned before fingerprints
+    monkeypatch.setattr(config, "IDS_JSON", json.dumps(old))
+    s = runner.agent_status()
+    assert s["stale"] is True and "provision.py" in s["reason"]

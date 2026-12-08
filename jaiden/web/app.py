@@ -41,6 +41,12 @@ PUBLIC_PAGES = {"/terms": "terms.html", "/privacy": "privacy.html", "/responsibl
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     sched = scheduler.start()
+    try:
+        status = runner.agent_status()
+        if status["stale"]:
+            log.warning("agents out of date: %s", status["reason"])
+    except Exception as e:  # never block startup on this check
+        log.warning("could not check agent versions: %s", e)
     yield
     if sched:
         sched.shutdown(wait=False)
@@ -419,5 +425,6 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
         "cost_per_question": config.EST_COST_PER_QUESTION,
         "daily_question_limit": config.DAILY_QUESTION_LIMIT,
         "odds_credits": odds_api.credits(),
+        "agents": runner.agent_status(),
         "users": users,
     }
