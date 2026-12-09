@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -31,12 +32,36 @@ class SourceError(RuntimeError):
     """A data source failed (network, auth, bad response). Message is safe to show the agent."""
 
 
-def _client() -> httpx.Client:
-    return httpx.Client(
-        timeout=config.HTTP_TIMEOUT,
-        headers={"User-Agent": config.USER_AGENT, "Accept": "application/json, text/plain, */*"},
-        follow_redirects=True,
-    )
+_shared: httpx.Client | None = None
+_shared_lock = threading.Lock()
+
+
+class _Borrowed:
+    """Context manager handing out the one shared client without closing it on exit."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self.client = client
+
+    def __enter__(self) -> httpx.Client:
+        return self.client
+
+    def __exit__(self, *exc: Any) -> None:
+        return None
+
+
+def _client() -> _Borrowed:
+    """One thread-safe HTTP client for the whole process. A new client per request builds a new SSL
+    context each time, which costs tens of MB of native memory when many requests run in parallel."""
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = httpx.Client(
+                timeout=config.HTTP_TIMEOUT,
+                headers={"User-Agent": config.USER_AGENT, "Accept": "application/json, text/plain, */*"},
+                follow_redirects=True,
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+            )
+        return _Borrowed(_shared)
 
 
 def get_json(url: str, params: dict[str, Any] | None = None, ttl: float = TTL_LIVE,

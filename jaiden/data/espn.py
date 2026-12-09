@@ -152,12 +152,13 @@ SLIM_FIELDS = ("game_id", "espn_id", "sport", "season", "season_type", "date", "
                "home_ml", "away_ml", "national_tv", "venue", "indoor", "neutral")
 
 
-def _team_schedule(sport: str, team_id: str, season: int, season_type: int) -> list[dict[str, Any]]:
+def _team_schedule(sport: str, team_id: str, season: int, season_type: int) -> list[dict[str, Any]] | None:
+    """One team's parsed games, or None when the download failed."""
     try:  # never cached raw (too big); season_games stores the parsed rows
         data = cache.get_json(f"{BASE}/{PATH[sport]}/teams/{team_id}/schedule",
                               params={"season": season, "seasontype": season_type}, ttl=0)
     except cache.SourceError:
-        return []
+        return None
     return [{k: e.get(k) for k in SLIM_FIELDS} for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
 
 
@@ -175,8 +176,10 @@ def season_games(sport: str, season: int) -> list[dict[str, Any]]:
         chunks = list(ex.map(lambda j: _team_schedule(sport, j[0], season, j[1]), jobs))
     seen: dict[str, dict[str, Any]] = {}
     horizon = (today + timedelta(days=7)).isoformat()
+    if any(ch is None for ch in chunks):
+        ttl = min(ttl, cache.TTL_GAMELOG)  # a download failed: retry later instead of keeping a gap forever
     for ch in chunks:
-        for e in ch:
+        for e in ch or []:
             if (e.get("date") or "")[:10] <= horizon:
                 seen.setdefault(e["game_id"], e)
     out = list(seen.values())
@@ -210,7 +213,7 @@ def cached_lines(sport: str, espn_ids: list[str]) -> dict[str, dict[str, Any]]:
     return {i: got[_line_key(sport, i)] for i in espn_ids if _line_key(sport, i) in got}
 
 
-def backfill_lines(sport: str, games: list[tuple[str, str, str]], limit: int, workers: int = 8) -> int:
+def backfill_lines(sport: str, games: list[tuple[str, str, str]], limit: int, workers: int = 4) -> int:
     """Fetch lines for up to `limit` finished games (espn_id, home, away) that have none stored yet."""
     have = cached_lines(sport, [g[0] for g in games])
     todo = [g for g in games if g[0] not in have][:limit]
