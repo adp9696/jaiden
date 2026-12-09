@@ -132,8 +132,10 @@ def test_prune_cache_drops_raw_schedules_and_expired_rows_but_keeps_lines(tmp_pa
     db.cache_set("json:old", {"a": 1}, -1)
     db.cache_set("espnline:nhl:1", {"total_line": 6.5}, 10_000)
     db.cache_set("espnseason:nhl:2025", [{"game_id": "espn_1"}], 10_000)
-    out = db.prune_cache()
-    assert out["raw_schedules"] == 1 and out["expired"] == 1 and out.get("vacuumed")
+    db.cache_set("json:big", {"x": "y" * 1_500_000}, 10_000)
+    out = db.prune_cache(batch=2)
+    assert out["rows_removed"] == 3 and out.get("vacuumed") and "errors" not in out
+    assert db.cache_get("json:big") is None
     assert db.cache_get("espnline:nhl:1") == {"total_line": 6.5}
     assert db.cache_get("espnseason:nhl:2025")
     # backups keep game lines but not the rest of the cache
@@ -210,3 +212,43 @@ def test_old_default_profile_sports_gain_nhl():
     assert "nhl" in db.get_profile()["sports"]
     db.update_profile({"sports": ["nba"]})
     assert db.get_profile()["sports"] == ["nba"]
+
+
+def test_prune_frees_files_first_even_when_row_deletes_fail(monkeypatch, tmp_path):
+    """On a full disk SQLite can't log a delete; the big backup must still be removed and nothing raises."""
+    from jaiden import config
+    big = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
+    big.write_bytes(b"0" * (db.BIG_BACKUP_BYTES + 1))
+    leftover = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.tmp")
+    leftover.write_bytes(b"0")
+    db.cache_set("json:https://site.api.espn.com/x/teams/1/schedule?{}", {"a": 1}, 10_000)
+    real = db.connect
+    calls = {"n": 0}
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def flaky():
+        with real() as c:
+            class C:
+                def execute(self, sql, *a):
+                    if sql.startswith("DELETE"):
+                        calls["n"] += 1
+                        raise db.sqlite3.OperationalError("database or disk is full")
+                    return c.execute(sql, *a)
+            yield C()
+    monkeypatch.setattr(db, "connect", flaky)
+    out = db.prune_cache()
+    assert not big.exists() and not leftover.exists()
+    assert out["rows_removed"] == 0 and calls["n"] == 1 and "disk is full" in out["errors"][0]
+
+
+def test_cache_set_skips_huge_values_and_survives_full_disk(monkeypatch):
+    db.cache_set("json:huge", {"x": "y" * (db.MAX_CACHE_VALUE + 10)}, 100)
+    assert db.cache_get("json:huge") is None
+
+    def full():
+        raise db.sqlite3.OperationalError("database or disk is full")
+    from contextlib import contextmanager
+    monkeypatch.setattr(db, "connect", contextmanager(lambda: (yield full())))
+    db.cache_set("json:small", {"a": 1}, 100)  # logged, not raised

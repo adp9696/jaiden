@@ -48,7 +48,8 @@
     tile("Monthly recurring revenue", money(d.mrr), `${d.paying.pro || 0} Pro · ${d.paying.sharp || 0} Sharp paying`) +
     tile("Users", users.toLocaleString(), `${paying} paying · ${trialing} in trial`) +
     tile("Est. AI spend this month", money(d.est_ai_spend_month_total), Object.entries(d.est_ai_spend_month).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "none yet") +
-    tile("Odds API credits left", c.remaining != null ? Number(c.remaining).toLocaleString() : "?", `${Number(c.used || 0).toLocaleString()} used`);
+    tile("Odds API credits left", c.remaining != null ? Number(c.remaining).toLocaleString() : "?", `${Number(c.used || 0).toLocaleString()} used`) +
+    (d.disk ? `<div class="card"${d.disk.free_mb < 150 ? ' style="border-color:#d9a400;background:rgba(217,164,0,.12)"' : ""}><div class="k">Disk</div><div class="v">${Number(d.disk.free_mb).toLocaleString()} MB free</div><div class="s">${Number(d.disk.used_mb).toLocaleString()} MB used of ${Number(d.disk.total_mb).toLocaleString()} MB</div></div>` : "");
   const q = d.questions;
   document.getElementById("usage").innerHTML =
     tile("Questions today", q.today, d.daily_question_limit ? `limit ${d.daily_question_limit}` : "no daily limit") +

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import shutil
 import sqlite3
 import threading
 import time
@@ -11,6 +13,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from jaiden import config
+
+log = logging.getLogger("jaiden.db")
 
 _lock = threading.RLock()
 _initialized: set[str] = set()
@@ -358,12 +362,21 @@ def cache_get_many(keys: list[str]) -> dict[str, Any]:
 
 
 def cache_set(key: str, value: Any, ttl: float) -> None:
-    with connect() as c:
-        c.execute(
-            "INSERT INTO http_cache(key, value, expires_at) VALUES(?,?,?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
-            (key, json.dumps(value), time.time() + ttl),
-        )
+    """Cache a value. Caching is optional: oversized values are skipped and write errors (e.g. a full disk)
+    are logged, never raised."""
+    body = json.dumps(value)
+    if len(body) > MAX_CACHE_VALUE:
+        log.warning("not caching %s: %d bytes is over the %d-byte limit", key[:120], len(body), MAX_CACHE_VALUE)
+        return
+    try:
+        with connect() as c:
+            c.execute(
+                "INSERT INTO http_cache(key, value, expires_at) VALUES(?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
+                (key, body, time.time() + ttl),
+            )
+    except sqlite3.OperationalError as e:
+        log.warning("could not cache %s: %s", key[:120], e)
 
 
 # ---------------------------------------------------------------- API usage
@@ -552,20 +565,87 @@ def backup_to(target: Path) -> None:
 
 
 BIG_BACKUP_BYTES = 200 * 1024 * 1024
+MAX_CACHE_VALUE = 2 * 1024 * 1024  # never cache a single value bigger than this
+LOW_DISK_BYTES = 100 * 1024 * 1024
 
 
-def prune_cache(vacuum: bool = True) -> dict[str, Any]:
-    """Delete expired cache rows and raw ESPN team schedules (an older version stored them whole, ~1.5 MB
-    each, which could fill the disk), remove an oversized backup, then shrink the file. Never raises."""
-    out: dict[str, Any] = {}
+def disk_usage() -> dict[str, float]:
+    """Usage of the disk holding the database, in MB."""
+    u = shutil.disk_usage(config.DB_PATH.parent)
+    return {"total_mb": round(u.total / 1e6), "used_mb": round(u.used / 1e6), "free_mb": round(u.free / 1e6)}
+
+
+def prune_cache(vacuum: bool = True, batch: int = 25) -> dict[str, Any]:
+    """Free disk space, in an order that works even when the disk is already full. Never raises.
+
+    1. Delete files that need no free space to remove: an oversized backup, leftover temp files, and
+       (only when space is low) downloaded CSVs, which are fetched again on demand.
+    2. Delete expired, oversized and old raw-schedule cache rows a few at a time, checkpointing the
+       write-ahead log after each batch so SQLite never needs more than a few MB to make progress.
+    3. VACUUM so the file actually shrinks.
+    """
+    out: dict[str, Any] = {"files_removed": [], "rows_removed": 0, "errors": []}
+    try:
+        out["free_mb_before"] = disk_usage()["free_mb"]
+    except OSError:
+        pass
+    folder = config.DB_PATH.parent
+    try:
+        backup = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
+        low = shutil.disk_usage(folder).free < LOW_DISK_BYTES
+        # an oversized backup always goes; any backup goes when space is low (the nightly job remakes it)
+        if backup.exists() and (low or backup.stat().st_size > BIG_BACKUP_BYTES):
+            backup.unlink()
+            out["files_removed"].append(backup.name)
+        for f in folder.glob(config.DB_PATH.stem + "*.tmp"):
+            f.unlink()
+            out["files_removed"].append(f.name)
+        if low and config.CACHE_DIR.exists():
+            for f in config.CACHE_DIR.glob("*.csv"):
+                f.unlink()
+                out["files_removed"].append(f"data_cache/{f.name}")
+    except OSError as e:
+        out["errors"].append(f"file cleanup: {e}")
+
+    where = ("expires_at <= ? OR key LIKE 'json:%/teams/%/schedule%' "
+             "OR (length(value) > ? AND key NOT LIKE 'espnline:%' AND key NOT LIKE 'espnseason:%')")
     try:
         with connect() as c:
-            out["expired"] = c.execute("DELETE FROM http_cache WHERE expires_at <= ?", (time.time(),)).rowcount
-            out["raw_schedules"] = c.execute(
-                "DELETE FROM http_cache WHERE key LIKE 'json:%/teams/%/schedule%'").rowcount
-    except Exception as e:  # pragma: no cover - disk trouble is logged by the caller
-        out["error"] = f"delete failed: {e}"
-        return out
+            ids = [r[0] for r in c.execute(f"SELECT rowid FROM http_cache WHERE {where}",
+                                           (time.time(), MAX_CACHE_VALUE // 2))]
+    except Exception as e:
+        out["errors"].append(f"listing cache rows: {e}")
+        ids = []
+    failures = 0
+    for i in range(0, len(ids), batch):
+        part = ids[i:i + batch]
+        try:
+            with connect() as c:
+                c.execute(f"DELETE FROM http_cache WHERE rowid IN ({','.join('?' * len(part))})", part)
+            with connect() as c:
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            out["rows_removed"] += len(part)
+        except Exception as e:
+            failures += 1
+            if failures <= 3:
+                out["errors"].append(f"deleting cache rows: {e}")
+            if failures > 20:
+                break
+    if vacuum and out["rows_removed"]:
+        try:
+            with connect() as c:
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                c.execute("VACUUM")
+            out["vacuumed"] = True
+        except Exception as e:  # freed pages are reused anyway
+            out["errors"].append(f"vacuum: {e}")
+    try:
+        out["free_mb_after"] = disk_usage()["free_mb"]
+    except OSError:
+        pass
+    if not out["errors"]:
+        out.pop("errors")
+    return out
     backup = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
     try:
         if backup.exists() and backup.stat().st_size > BIG_BACKUP_BYTES:
