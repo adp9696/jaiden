@@ -83,39 +83,48 @@ def test_history_lines_come_from_stored_pickcenter(monkeypatch):
     assert calls == ["1"]
 
 
-def test_season_games_merges_team_schedules(monkeypatch):
-    ev = lambda i, h, a: {"game_id": f"espn_{i}", "espn_id": str(i), "home": h, "away": a, "date": "2026-11-01T00:00Z"}
-    monkeypatch.setattr(espn, "team_ids", lambda sport: ["1", "2"])
-    monkeypatch.setattr(espn, "_team_schedule", lambda sport, t, season, st:
-                        [ev(1, "BOS", "TOR"), ev(2, "TOR", "BOS")] if st == 2 else [])
-    assert sorted(g["game_id"] for g in espn.season_games("nhl", 2027)) == ["espn_1", "espn_2"]
-
-
-def test_season_games_store_slim_rows_not_raw_schedules(monkeypatch):
-    """A raw ESPN team schedule is ~1.5 MB; only parsed game rows may be stored (one key per season)."""
+def test_season_games_from_daily_scoreboards_store_slim_rows(monkeypatch):
+    """Raw ESPN responses are never cached; only parsed rows, one key per league-season."""
     links = [{"href": "https://www.espn.com/x" * 20, "rel": ["summary"]}] * 40
+
     def event(i, home, away):
-        return {"id": str(i), "date": "2026-11-01T00:00Z", "season": {"year": 2027}, "seasonType": {"type": 2},
+        return {"id": str(i), "date": "2026-11-01T00:00Z", "season": {"year": 2025, "type": 2},
                 "links": links, "competitions": [{"status": {"type": {"completed": True}}, "competitors": [
-                    {"homeAway": "home", "team": {"abbreviation": home}, "score": {"value": 3}},
-                    {"homeAway": "away", "team": {"abbreviation": away}, "score": {"value": 2}}]}]}
+                    {"homeAway": "home", "team": {"abbreviation": home}, "score": "3"},
+                    {"homeAway": "away", "team": {"abbreviation": away}, "score": "2"}]}]}
     calls = []
 
     def fake_get(url, params=None, ttl=0, **kw):
-        if url.endswith("/teams"):
-            return {"sports": [{"leagues": [{"teams": [{"team": {"id": str(t)}} for t in range(32)]}]}]}
         calls.append(ttl)
-        return {"events": [event(i, "BOS", "TOR") for i in range(41)]}
+        d = params["dates"]
+        return {"events": [event(d + "1", "BOS", "TOR"), event(d + "2", "EDM", "UTAH")] if d.endswith("01") else []}
     monkeypatch.setattr(espn.cache, "get_json", fake_get)
     rows = espn.season_games("nhl", 2025)
-    assert len(rows) == 41 and set(calls) == {0}  # raw schedules fetched uncached
+    assert len(rows) == 2 * 9 and set(calls) == {0}  # the 1st of each month Oct-Jun; raw days fetched uncached
     with db.connect() as c:
         keys = [(r["key"], len(r["value"])) for r in c.execute("SELECT key, value FROM http_cache")]
-    big = [k for k, n in keys if n > 60_000]
-    assert not big and any(k == "espnseason:nhl:2025" for k, _ in keys)
+    assert keys and all(k == "espnseason:nhl:2025" for k, _ in keys) and keys[0][1] < 20_000
+    assert "links" not in rows[0] and rows[0]["home_score"] == 3.0
     n = len(calls)
     espn.season_games("nhl", 2025)
-    assert len(calls) == n  # second call served from the slim cache
+    assert len(calls) == n  # served from the stored season
+
+
+def test_failed_day_is_not_stored_forever(monkeypatch):
+    def fake_get(url, params=None, ttl=0, **kw):
+        if params["dates"] == "20241015":
+            raise espn.cache.SourceError("boom")
+        return {"events": []} if params["dates"] != "20241016" else {"events": [
+            {"id": "5", "date": "2024-10-16T23:00Z", "season": {"year": 2025, "type": 2},
+             "competitions": [{"status": {"type": {"completed": True}}, "competitors": [
+                 {"homeAway": "home", "team": {"abbreviation": "BOS"}, "score": "3"},
+                 {"homeAway": "away", "team": {"abbreviation": "TOR"}, "score": "1"}]}]}]}
+    monkeypatch.setattr(espn.cache, "get_json", fake_get)
+    espn.season_games("nhl", 2025)
+    with db.connect() as c:
+        exp = c.execute("SELECT expires_at FROM http_cache WHERE key='espnseason:nhl:2025'").fetchone()[0]
+    import time
+    assert exp - time.time() <= espn.cache.TTL_GAMELOG + 5
 
 
 def test_prune_cache_drops_raw_schedules_and_expired_rows_but_keeps_lines(tmp_path):

@@ -1,7 +1,7 @@
 """ESPN public JSON endpoints: scoreboards (with betting lines), historical results, injuries.
 
-Results come from each team's season schedule (one call per team; ESPN no longer serves date-range
-scoreboards). ESPN dropped lines from finished games' scoreboards, so historical closing lines come from
+Results come from daily scoreboards (ESPN no longer serves date-range scoreboards, and team schedules
+are too large), parsed and stored slim, one entry per league-season. ESPN dropped lines from finished games' scoreboards, so historical closing lines come from
 each game's summary "pickcenter", fetched once per game, kept forever, and backfilled a batch at a time.
 """
 from __future__ import annotations
@@ -139,31 +139,28 @@ def scoreboard(sport: str, day: date | str | None = None) -> list[dict[str, Any]
     return [e for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
 
 
-def team_ids(sport: str) -> list[str]:
-    data = cache.get_json(f"{BASE}/{PATH[sport]}/teams", params={"limit": 50}, ttl=cache.TTL_HISTORY)
-    return [t["team"]["id"] for lg in (data.get("sports") or [{}])[0].get("leagues", [])
-            for t in lg.get("teams", []) if t.get("team", {}).get("id")]
-
-
-# Fields kept from each schedule game. A raw team schedule is ~1.5 MB of mostly links, so only these
-# parsed fields are stored (one cache entry per league-season, ~300 bytes a game).
+# Fields kept from each game. Only parsed rows are stored, one cache entry per league-season (~300 bytes
+# a game): raw ESPN responses are never cached here (team schedules can be 12 MB each).
 SLIM_FIELDS = ("game_id", "espn_id", "sport", "season", "season_type", "date", "home", "away", "home_name",
                "away_name", "home_score", "away_score", "status", "completed", "home_spread", "total_line",
                "home_ml", "away_ml", "national_tv", "venue", "indoor", "neutral")
 
 
-def _team_schedule(sport: str, team_id: str, season: int, season_type: int) -> list[dict[str, Any]] | None:
-    """One team's parsed games, or None when the download failed."""
-    try:  # never cached raw (too big); season_games stores the parsed rows
-        data = cache.get_json(f"{BASE}/{PATH[sport]}/teams/{team_id}/schedule",
-                              params={"season": season, "seasontype": season_type}, ttl=0)
+def _day_games(sport: str, day: date) -> list[dict[str, Any]] | None:
+    """One day's parsed games from ESPN's scoreboard (~200 KB, not cached), or None when it failed."""
+    try:
+        data = cache.get_json(f"{BASE}/{PATH[sport]}/scoreboard",
+                              params={"dates": day.strftime("%Y%m%d"), "limit": 300}, ttl=0)
     except cache.SourceError:
         return None
     return [{k: e.get(k) for k in SLIM_FIELDS} for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
 
 
 def season_games(sport: str, season: int) -> list[dict[str, Any]]:
-    """All games for an ESPN season year from every team's schedule (cached permanently once final)."""
+    """All games for an ESPN season year from daily scoreboards (stored permanently once the season is over).
+
+    ESPN no longer serves date-range scoreboards, and team schedules are too large (up to 12 MB each)
+    for a small server, so each day is fetched once, parsed and only the slim rows are kept."""
     start, end = SEASON_WINDOW[sport](season)
     today = datetime.now(timezone.utc).date()
     ttl = cache.TTL_FOREVER if end < today - timedelta(days=2) else cache.TTL_GAMELOG
@@ -171,17 +168,16 @@ def season_games(sport: str, season: int) -> list[dict[str, Any]]:
     hit = db.cache_get(key)
     if hit:
         return [dict(r) for r in hit]
-    jobs = [(t, st) for t in team_ids(sport) for st in (2, 3)]
+    end = min(end, today + timedelta(days=7))
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     with ThreadPoolExecutor(max_workers=4) as ex:
-        chunks = list(ex.map(lambda j: _team_schedule(sport, j[0], season, j[1]), jobs))
+        chunks = list(ex.map(lambda d: _day_games(sport, d), days))
     seen: dict[str, dict[str, Any]] = {}
-    horizon = (today + timedelta(days=7)).isoformat()
     if any(ch is None for ch in chunks):
         ttl = min(ttl, cache.TTL_GAMELOG)  # a download failed: retry later instead of keeping a gap forever
     for ch in chunks:
         for e in ch or []:
-            if (e.get("date") or "")[:10] <= horizon:
-                seen.setdefault(e["game_id"], e)
+            seen.setdefault(e["game_id"], e)
     out = list(seen.values())
     if not out:
         raise cache.SourceError(f"ESPN returned no {sport.upper()} schedule for the {season} season")
