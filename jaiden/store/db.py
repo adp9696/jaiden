@@ -534,12 +534,51 @@ def subscription_counts() -> dict[tuple[str, str], int]:
 
 
 def backup_to(target: Path) -> None:
-    """Consistent copy of the database using SQLite's online backup (safe while the app is running)."""
+    """Consistent copy of the database using SQLite's online backup (safe while the app is running).
+
+    The HTTP cache is dropped from the copy (it rebuilds itself), except stored historical game lines.
+    """
     tmp = target.with_suffix(".tmp")
     with connect() as c:
         dst = sqlite3.connect(tmp)
         try:
             c.backup(dst)
+            dst.execute("DELETE FROM http_cache WHERE key NOT LIKE 'espnline:%'")
+            dst.commit()
+            dst.execute("VACUUM")
         finally:
             dst.close()
     tmp.replace(target)
+
+
+BIG_BACKUP_BYTES = 200 * 1024 * 1024
+
+
+def prune_cache(vacuum: bool = True) -> dict[str, Any]:
+    """Delete expired cache rows and raw ESPN team schedules (an older version stored them whole, ~1.5 MB
+    each, which could fill the disk), remove an oversized backup, then shrink the file. Never raises."""
+    out: dict[str, Any] = {}
+    try:
+        with connect() as c:
+            out["expired"] = c.execute("DELETE FROM http_cache WHERE expires_at <= ?", (time.time(),)).rowcount
+            out["raw_schedules"] = c.execute(
+                "DELETE FROM http_cache WHERE key LIKE 'json:%/teams/%/schedule%'").rowcount
+    except Exception as e:  # pragma: no cover - disk trouble is logged by the caller
+        out["error"] = f"delete failed: {e}"
+        return out
+    backup = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
+    try:
+        if backup.exists() and backup.stat().st_size > BIG_BACKUP_BYTES:
+            backup.unlink()
+            out["removed_big_backup"] = True
+    except OSError as e:  # pragma: no cover
+        out["backup_error"] = str(e)
+    if vacuum and (out["expired"] or out["raw_schedules"]):
+        try:
+            with connect() as c:
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                c.execute("VACUUM")
+            out["vacuumed"] = True
+        except Exception as e:  # pragma: no cover - not enough free space to rebuild the file; rows are freed anyway
+            out["vacuum_error"] = str(e)
+    return out

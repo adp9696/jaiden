@@ -145,13 +145,20 @@ def team_ids(sport: str) -> list[str]:
             for t in lg.get("teams", []) if t.get("team", {}).get("id")]
 
 
-def _team_schedule(sport: str, team_id: str, season: int, season_type: int, ttl: float) -> list[dict[str, Any]]:
-    try:
+# Fields kept from each schedule game. A raw team schedule is ~1.5 MB of mostly links, so only these
+# parsed fields are stored (one cache entry per league-season, ~300 bytes a game).
+SLIM_FIELDS = ("game_id", "espn_id", "sport", "season", "season_type", "date", "home", "away", "home_name",
+               "away_name", "home_score", "away_score", "status", "completed", "home_spread", "total_line",
+               "home_ml", "away_ml", "national_tv", "venue", "indoor", "neutral")
+
+
+def _team_schedule(sport: str, team_id: str, season: int, season_type: int) -> list[dict[str, Any]]:
+    try:  # never cached raw (too big); season_games stores the parsed rows
         data = cache.get_json(f"{BASE}/{PATH[sport]}/teams/{team_id}/schedule",
-                              params={"season": season, "seasontype": season_type}, ttl=ttl)
+                              params={"season": season, "seasontype": season_type}, ttl=0)
     except cache.SourceError:
         return []
-    return [e for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
+    return [{k: e.get(k) for k in SLIM_FIELDS} for e in (parse_event(ev, sport) for ev in data.get("events", [])) if e]
 
 
 def season_games(sport: str, season: int) -> list[dict[str, Any]]:
@@ -159,9 +166,13 @@ def season_games(sport: str, season: int) -> list[dict[str, Any]]:
     start, end = SEASON_WINDOW[sport](season)
     today = datetime.now(timezone.utc).date()
     ttl = cache.TTL_FOREVER if end < today - timedelta(days=2) else cache.TTL_GAMELOG
+    key = f"espnseason:{sport}:{season}"
+    hit = db.cache_get(key)
+    if hit:
+        return [dict(r) for r in hit]
     jobs = [(t, st) for t in team_ids(sport) for st in (2, 3)]
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        chunks = list(ex.map(lambda j: _team_schedule(sport, j[0], season, j[1], ttl), jobs))
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        chunks = list(ex.map(lambda j: _team_schedule(sport, j[0], season, j[1]), jobs))
     seen: dict[str, dict[str, Any]] = {}
     horizon = (today + timedelta(days=7)).isoformat()
     for ch in chunks:
@@ -171,7 +182,8 @@ def season_games(sport: str, season: int) -> list[dict[str, Any]]:
     out = list(seen.values())
     if not out:
         raise cache.SourceError(f"ESPN returned no {sport.upper()} schedule for the {season} season")
-    return out
+    db.cache_set(key, out, ttl)
+    return [dict(r) for r in out]
 
 
 # ---------------------------------------------------------------- historical lines (summary pickcenter)

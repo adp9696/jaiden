@@ -86,9 +86,53 @@ def test_history_lines_come_from_stored_pickcenter(monkeypatch):
 def test_season_games_merges_team_schedules(monkeypatch):
     ev = lambda i, h, a: {"game_id": f"espn_{i}", "espn_id": str(i), "home": h, "away": a, "date": "2026-11-01T00:00Z"}
     monkeypatch.setattr(espn, "team_ids", lambda sport: ["1", "2"])
-    monkeypatch.setattr(espn, "_team_schedule", lambda sport, t, season, st, ttl:
+    monkeypatch.setattr(espn, "_team_schedule", lambda sport, t, season, st:
                         [ev(1, "BOS", "TOR"), ev(2, "TOR", "BOS")] if st == 2 else [])
     assert sorted(g["game_id"] for g in espn.season_games("nhl", 2027)) == ["espn_1", "espn_2"]
+
+
+def test_season_games_store_slim_rows_not_raw_schedules(monkeypatch):
+    """A raw ESPN team schedule is ~1.5 MB; only parsed game rows may be stored (one key per season)."""
+    links = [{"href": "https://www.espn.com/x" * 20, "rel": ["summary"]}] * 40
+    def event(i, home, away):
+        return {"id": str(i), "date": "2026-11-01T00:00Z", "season": {"year": 2027}, "seasonType": {"type": 2},
+                "links": links, "competitions": [{"status": {"type": {"completed": True}}, "competitors": [
+                    {"homeAway": "home", "team": {"abbreviation": home}, "score": {"value": 3}},
+                    {"homeAway": "away", "team": {"abbreviation": away}, "score": {"value": 2}}]}]}
+    calls = []
+
+    def fake_get(url, params=None, ttl=0, **kw):
+        if url.endswith("/teams"):
+            return {"sports": [{"leagues": [{"teams": [{"team": {"id": str(t)}} for t in range(32)]}]}]}
+        calls.append(ttl)
+        return {"events": [event(i, "BOS", "TOR") for i in range(41)]}
+    monkeypatch.setattr(espn.cache, "get_json", fake_get)
+    rows = espn.season_games("nhl", 2025)
+    assert len(rows) == 41 and set(calls) == {0}  # raw schedules fetched uncached
+    with db.connect() as c:
+        keys = [(r["key"], len(r["value"])) for r in c.execute("SELECT key, value FROM http_cache")]
+    big = [k for k, n in keys if n > 60_000]
+    assert not big and any(k == "espnseason:nhl:2025" for k, _ in keys)
+    n = len(calls)
+    espn.season_games("nhl", 2025)
+    assert len(calls) == n  # second call served from the slim cache
+
+
+def test_prune_cache_drops_raw_schedules_and_expired_rows_but_keeps_lines(tmp_path):
+    db.cache_set("json:https://site.api.espn.com/x/teams/1/schedule?{}", {"events": ["x" * 1000]}, 10_000)
+    db.cache_set("json:old", {"a": 1}, -1)
+    db.cache_set("espnline:nhl:1", {"total_line": 6.5}, 10_000)
+    db.cache_set("espnseason:nhl:2025", [{"game_id": "espn_1"}], 10_000)
+    out = db.prune_cache()
+    assert out["raw_schedules"] == 1 and out["expired"] == 1 and out.get("vacuumed")
+    assert db.cache_get("espnline:nhl:1") == {"total_line": 6.5}
+    assert db.cache_get("espnseason:nhl:2025")
+    # backups keep game lines but not the rest of the cache
+    target = tmp_path / "b.db"
+    db.backup_to(target)
+    import sqlite3
+    keys = [r[0] for r in sqlite3.connect(target).execute("SELECT key FROM http_cache")]
+    assert keys == ["espnline:nhl:1"]
 
 
 def test_parse_skater_and_goalie_logs():

@@ -83,7 +83,7 @@ def warm_history() -> None:
     """Build each league's games table ahead of time so the first trend or matchup question is quick."""
     from jaiden.data import history
 
-    for sport in config.SPORTS:
+    for sport in ("nhl", "nba", "mlb"):  # NFL is one quick CSV; one league at a time keeps memory low
         try:
             history.games(sport)
         except Exception as e:  # pragma: no cover - logged for the operator
@@ -92,6 +92,7 @@ def warm_history() -> None:
 
 def backup_db() -> str | None:
     """Copy the live database to a second file next to it (hosted version, nightly)."""
+    log.info("cache cleanup: %s", db.prune_cache())
     target = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
     try:
         db.backup_to(target)
@@ -113,7 +114,7 @@ def start():
         sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)
     sched.add_job(warm_history, "cron", hour=6, minute=7, id="warm_history", replace_existing=True)
     if config.SAAS:  # also right after a deploy
-        sched.add_job(warm_history, "date", run_date=datetime.now(timezone.utc) + timedelta(seconds=20), id="warm_now")
+        sched.add_job(warm_history, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=2), id="warm_now")
     if config.SAAS:
         sched.add_job(backup_db, "cron", hour=4, minute=17, id="db_backup", replace_existing=True)
     if not snapshots:

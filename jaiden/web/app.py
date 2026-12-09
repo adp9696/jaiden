@@ -42,6 +42,10 @@ PUBLIC_PAGES = {"/terms": "terms.html", "/privacy": "privacy.html", "/responsibl
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        log.info("cache cleanup: %s", db.prune_cache())
+    except Exception as e:  # never block startup on cleanup
+        log.warning("cache cleanup failed: %s", e)
     sched = scheduler.start()
     try:
         status = runner.agent_status()
