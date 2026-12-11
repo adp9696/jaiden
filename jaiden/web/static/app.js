@@ -527,9 +527,14 @@ function renderAccount() {
   $("#meterText").textContent = `${u.used} of ${u.limit} questions this ${u.period}${reset}`;
   const top = u.plan === "pro";
   $("#upgradeBtn").hidden = top || !me.billing;
-  $("#upgradeBtn").textContent = u.plan === "free" ? (u.had_trial ? "Upgrade" : "Try Pro free for 7 days") : "Upgrade to Sharp";
+  $("#upgradeBtn").textContent = u.plan === "free" ? (u.had_trial ? "Upgrade" : "Try Pro free for 7 days") : "Upgrade";
   $("#billingBtn").hidden = u.plan === "free" && !u.status;
   $("#adminLink").hidden = !me.user.is_admin;
+}
+async function loadMe() {
+  try { me = await api("/api/me"); } catch { me = me || { mode: "local" }; }
+  renderAccount();
+  return me;
 }
 function limitCard(message, plan) {
   const can = me?.billing && plan !== "pro" && plan !== "service";
