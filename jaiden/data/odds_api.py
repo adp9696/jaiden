@@ -94,19 +94,21 @@ def events(sport: str) -> list[dict[str, Any]]:
 
 
 def odds(sport: str, markets: str = "h2h,spreads,totals", books: list[str] | None = None,
-         ttl: float = cache.TTL_ODDS) -> list[dict[str, Any]]:
+         ttl: float = cache.TTL_ODDS, books_csv: str | None = None) -> list[dict[str, Any]]:
+    """`books_csv` pins the exact bookmaker keys (the track record uses its own list)."""
     params = {"apiKey": _key(), "markets": markets, "oddsFormat": "american", "dateFormat": "iso",
-              "bookmakers": _books_param(books)}
+              "bookmakers": books_csv or _books_param(books)}
     data = cache.get_json(f"{BASE}/sports/{SPORT_KEYS[sport]}/odds", params=params, ttl=ttl,
                           cache_key=f"odds:{sport}:{markets}:{params['bookmakers']}", on_response=_track)
     return [normalize_event(e, sport) for e in data]
 
 
-def event_odds(sport: str, event_id: str, markets: str, books: list[str] | None = None) -> dict[str, Any]:
+def event_odds(sport: str, event_id: str, markets: str, books: list[str] | None = None,
+               books_csv: str | None = None, ttl: float = cache.TTL_ODDS) -> dict[str, Any]:
     params = {"apiKey": _key(), "markets": markets, "oddsFormat": "american", "dateFormat": "iso",
-              "bookmakers": _books_param(books)}
+              "bookmakers": books_csv or _books_param(books)}
     data = cache.get_json(f"{BASE}/sports/{SPORT_KEYS[sport]}/events/{event_id}/odds", params=params,
-                          ttl=cache.TTL_ODDS, cache_key=f"evodds:{event_id}:{markets}:{params['bookmakers']}",
+                          ttl=ttl, cache_key=f"evodds:{event_id}:{markets}:{params['bookmakers']}",
                           on_response=_track)
     return normalize_event(data, sport)
 

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Track record · Jaiden</title>
+  <meta name="description" content="Every pick Jaiden makes, logged before the game, graded from final results, with closing-line value. Nothing is removed or edited.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/site.css">
+  <script>try { const t = localStorage.getItem("jaiden-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+  <style>
+    .tr h1 { font-size: clamp(30px, 4.5vw, 44px); letter-spacing: -.03em; margin: 0 0 10px; }
+    .tr .lede { color: var(--text-2); max-width: 720px; margin: 0 0 22px; }
+    .tr-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 22px 0; }
+    .tr-tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+    .tr-tile small { display: block; color: var(--text-3); font-size: 12.5px; margin-bottom: 2px; }
+    .tr-tile b { display: block; font-family: var(--mono); font-size: 24px; letter-spacing: -.02em; }
+    .tr-tile span { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
+    .tr-note { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; font-size: 14px; color: var(--text-2); }
+    .tr h2 { font-size: 20px; margin: 34px 0 10px; letter-spacing: -.01em; }
+    .tr-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .tr-chart { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 14px 8px; position: relative; }
+    .tr-chart h3 { margin: 0 0 6px; font-size: 14px; color: var(--text-2); font-weight: 600; }
+    .tr-chart svg { width: 100%; height: 190px; display: block; overflow: visible; }
+    .tr-chart .grid { stroke: var(--border); stroke-width: 1; }
+    .tr-chart .zero { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; }
+    .tr-chart .tick { fill: var(--text-3); font-size: 11px; font-family: var(--mono); font-weight: 500; }
+    .tr-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .tr-chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+    .tr-tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+      border-radius: 8px; padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; z-index: 2; }
+    .tr-tip b { font-family: var(--mono); }
+    .tr-empty { color: var(--text-3); font-size: 13px; padding: 60px 0; text-align: center; }
+    table.tr-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    .tr-table th, .tr-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .tr-table th { color: var(--text-3); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .tr-table td.num, .tr-table th.num { text-align: right; font-family: var(--mono); }
+    .tr-scroll.tall { max-height: 560px; overflow: auto; }
+    .tr-scroll.tall th { position: sticky; top: 0; background: var(--surface); }
+    .tr-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+    .pos { color: var(--good, #1a7f4b); } .neg { color: var(--bad, #c0392b); }
+    .res { font-weight: 600; font-size: 12px; }
+    .tr-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .tr-filters button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+    .tr-filters button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .tr-method { color: var(--text-2); font-size: 14.5px; max-width: 760px; }
+    .tr-method li { margin-bottom: 6px; }
+    .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; color: var(--text-3); }
+    @media (max-width: 760px) { .tr-charts { grid-template-columns: 1fr; } .tr-tiles { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body class="site">
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden</b></a>
+    <nav>
+      <a href="/#pricing" class="hide-sm">Pricing</a>
+      <a href="/login" id="navLogin">Log in</a>
+      <a href="/login#signup" class="btn solid sm" id="navCta">Start free</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap tr" style="padding-top: 44px; padding-bottom: 60px;">
+  <h1>Track record</h1>
+  <p class="lede">Every pick Jaiden makes is logged before the game with its price and book, graded from the final result, and measured against the closing line. Picks are never edited or removed, and a bad day stays on the page.</p>
+
+  <div class="tr-tiles" id="tiles"></div>
+  <div class="tr-note" id="note"></div>
+
+  <h2>Results over time</h2>
+  <div class="tr-charts">
+    <div class="tr-chart"><h3>Cumulative units (1 unit per pick)</h3><svg id="chartUnits" role="img" aria-label="Cumulative units by day"></svg><div class="tr-tip" id="tipUnits"></div></div>
+    <div class="tr-chart"><h3>Average closing-line value, % (cumulative)</h3><svg id="chartClv" role="img" aria-label="Average closing line value by day"></svg><div class="tr-tip" id="tipClv"></div></div>
+  </div>
+
+  <h2>By league and type</h2>
+  <div class="tr-scroll"><table class="tr-table" id="breakdown"></table></div>
+
+  <h2>Every pick</h2>
+  <div class="tr-filters" id="filters"></div>
+  <div class="tr-scroll tall"><table class="tr-table" id="picks"></table></div>
+  <p class="tr-note" style="margin-top:10px">Showing the most recent 150 picks. <a href="/api/track-record/picks.csv">Download the full ledger (CSV)</a> with each pick's hash.</p>
+
+  <h2>How picks are made</h2>
+  <ul class="tr-method" id="method"></ul>
+
+  <h2>Ledger fingerprint</h2>
+  <p class="tr-method">Each pick is chained to the one before it with a hash, so changing or deleting an old pick changes every later hash. Save this fingerprint today and compare it later to prove nothing was altered.</p>
+  <p class="mono" id="fingerprint"></p>
+
+  <p class="tr-note" style="margin-top:26px">Past results don't predict future ones. Closing-line value is the earliest sign of skill; profit needs a large sample to mean anything. Jaiden provides research, not guarantees. 21+ only. Problem gambling? Call 1-800-GAMBLER.</p>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <b>Jaiden</b>
+    <a href="/terms">Terms</a>
+    <a href="/privacy">Privacy</a>
+    <a href="/responsible-gambling">Responsible gambling</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const sgn = (n, d = 2) => (n == null ? "–" : (n > 0 ? "+" : "") + Number(n).toFixed(d));
+  const cls = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
+  const price = (p) => (p > 0 ? "+" + p : String(p));
+  const NAMES = { nfl: "NFL", nba: "NBA", mlb: "MLB", nhl: "NHL", game: "Game lines", prop: "Player props" };
+  let data, filter = "all";
+
+  function tiles(o) {
+    const t = (k, v, s, c = "") => `<div class="tr-tile"><small>${k}</small><b class="${c}">${v}</b><span>${s}</span></div>`;
+    $("#tiles").innerHTML =
+      t("Picks tracked", o.picks.toLocaleString(), `${o.graded} graded · ${o.pending} pending${o.void ? ` · ${o.void} void` : ""}`) +
+      t("Record", `${o.wins}-${o.losses}-${o.pushes}`, "wins-losses-pushes") +
+      t("Units", sgn(o.units), "1 unit flat per pick", cls(o.units)) +
+      t("ROI", o.roi_pct == null ? "–" : sgn(o.roi_pct, 1) + "%", o.roi_ci95 == null ? "need more picks" : `95% range ±${o.roi_ci95}%`, cls(o.roi_pct)) +
+      t("Avg closing-line value", o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%", o.clv_ci95 == null ? "need more picks" : `±${o.clv_ci95}% · ${o.clv_n} picks`, cls(o.clv_avg_pct)) +
+      t("Beat the closing line", o.clv_positive_pct == null ? "–" : o.clv_positive_pct + "%", "of picks with a closing line");
+    const n = o.graded;
+    $("#note").innerHTML = n === 0
+      ? "The ledger just started, so there are no graded picks yet. Check back after tonight's games."
+      : n < 100
+        ? `<b>Small sample (${n} graded picks).</b> Win-loss results swing a lot over this few picks, so read the profit numbers lightly. Closing-line value settles sooner: about 100–200 picks make it meaningful.`
+        : `${n} graded picks. Profit still carries wide error bars (shown above); the closing-line value is the steadier measure.`;
+  }
+
+  // One-series line chart with a crosshair tooltip. `key` is the field to plot.
+  function chart(svgSel, tipSel, series, key, fmt) {
+    const svg = $(svgSel), tip = $(tipSel);
+    const pts = series.filter((d) => d[key] != null);
+    if (pts.length < 2) { svg.outerHTML = `<div class="tr-empty" id="${svgSel.slice(1)}">Appears after two days of picks.</div>`; return; }
+    const W = 520, H = 190, L = 40, R = 10, T = 10, B = 22;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const ys = pts.map((d) => d[key]);
+    let lo = Math.min(0, ...ys), hi = Math.max(0, ...ys);
+    if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    const x = (i) => L + (i / (pts.length - 1)) * (W - L - R);
+    const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+    const ticks = [lo, (lo + hi) / 2, hi].map((v) => Math.round(v * 10) / 10);
+    let g = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("");
+    g += `<line class="zero" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>`;
+    g += `<text class="tick" x="${L}" y="${H - 4}">${esc(pts[0].date)}</text><text class="tick" x="${W - R}" y="${H - 4}" text-anchor="end">${esc(pts[pts.length - 1].date)}</text>`;
+    g += `<polyline class="line" points="${pts.map((d, i) => `${x(i)},${y(d[key])}`).join(" ")}"/>`;
+    g += `<circle class="dot" r="4" style="display:none"/>`;
+    svg.innerHTML = g;
+    const dot = svg.querySelector(".dot");
+    svg.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W;
+      const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - L) / (W - L - R)) * (pts.length - 1))));
+      dot.style.display = ""; dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(pts[i][key]));
+      tip.style.display = "block";
+      tip.innerHTML = `${esc(pts[i].date)} · <b>${fmt(pts[i][key])}</b>`;
+      const box = svg.parentElement.getBoundingClientRect();
+      tip.style.left = Math.min(box.width - 150, Math.max(8, e.clientX - box.left + 10)) + "px";
+      tip.style.top = (e.clientY - box.top - 34) + "px";
+    });
+    svg.addEventListener("pointerleave", () => { tip.style.display = "none"; dot.style.display = "none"; });
+  }
+
+  function breakdown(d) {
+    const rows = [...Object.entries(d.by_kind), ...Object.entries(d.by_sport)];
+    $("#breakdown").innerHTML = `<tr><th></th><th class="num">Picks</th><th class="num">Record</th><th class="num">Units</th><th class="num">ROI</th><th class="num">Avg CLV</th><th class="num">CLV picks</th></tr>` +
+      rows.map(([k, o]) => `<tr><td>${NAMES[k]}</td><td class="num">${o.picks}</td><td class="num">${o.wins}-${o.losses}-${o.pushes}</td>
+        <td class="num ${cls(o.units)}">${sgn(o.units)}</td><td class="num ${cls(o.roi_pct)}">${o.roi_pct == null ? "–" : sgn(o.roi_pct, 1) + "%"}</td>
+        <td class="num ${cls(o.clv_avg_pct)}">${o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%"}</td><td class="num">${o.clv_n}</td></tr>`).join("");
+  }
+
+  function pickText(p) {
+    if (p.kind === "prop") return `${esc(p.player)} ${esc(p.selection)} ${p.point} ${esc((p.stat || "").replace(/_/g, " "))}`;
+    if (p.market === "h2h") return `${esc(p.selection)} moneyline`;
+    if (p.market === "spreads") return `${esc(p.selection)} ${sgn(p.point, 1)}`;
+    return `${esc(p.selection)} ${p.point}`;
+  }
+
+  function picks() {
+    const rows = data.recent.filter((p) => filter === "all" || p.sport === filter || p.kind === filter);
+    $("#picks").innerHTML = `<tr><th>Game time (UTC)</th><th>League</th><th>Pick</th><th>Game</th><th>Book</th><th class="num">Price</th><th class="num">EV</th><th class="num">CLV</th><th>Result</th><th class="num">Units</th></tr>` +
+      (rows.map((p) => `<tr><td>${esc(p.commence_time.replace("T", " ").slice(0, 16))}</td><td>${NAMES[p.sport]} ${p.kind === "prop" ? "prop" : ""}</td><td>${pickText(p)}</td><td>${esc(p.event)}</td><td>${esc(p.book)}</td>
+        <td class="num">${price(p.price)}</td><td class="num">${sgn(p.ev_pct, 1)}%</td><td class="num ${cls(p.clv_pct)}" title="${esc(p.close_note || "")}">${p.clv_pct == null ? "–" : sgn(p.clv_pct, 1) + "%"}</td>
+        <td><span class="res ${p.result === "win" ? "pos" : p.result === "loss" ? "neg" : ""}" title="${esc(p.grade_note || "")}">${p.result}</span></td>
+        <td class="num ${cls(p.units)}">${p.units == null ? "–" : sgn(p.units)}</td></tr>`).join("") || `<tr><td colspan="10" style="color:var(--text-3)">No picks yet.</td></tr>`);
+  }
+
+  function filters() {
+    const opts = [["all", "All"], ["game", "Game lines"], ["prop", "Props"], ["nfl", "NFL"], ["nba", "NBA"], ["mlb", "MLB"], ["nhl", "NHL"]];
+    $("#filters").innerHTML = opts.map(([k, n]) => `<button type="button" data-f="${k}" aria-pressed="${k === filter}">${n}</button>`).join("");
+    $("#filters").onclick = (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; filters(); picks(); };
+  }
+
+  function method(r) {
+    $("#method").innerHTML = [
+      `<b>Game lines:</b> the best price at a US sportsbook (${r.books.map(esc).join(", ")}) whose expected value against the sharp no-vig line is at least ${r.game_min_ev_pct}%. Up to ${r.max_per_league.game} per league per day.`,
+      `<b>Player props:</b> a price that beats the market consensus by at least ${r.prop_min_market_ev_pct}% <em>and</em> beats Jaiden's own game-log model by at least ${r.prop_min_model_ev_pct}% on the same side. Up to ${r.max_per_league.prop} per league per day.`,
+      `<b>Timing:</b> picks are made once a day, for games in the next ${r.horizon_hours} hours, from the prices available at that moment.`,
+      `<b>Stake:</b> ${esc(r.stake)}, whatever the odds. No bankroll sizing, no parlays, no re-picking a game.`,
+      `<b>Closing line:</b> captured minutes before the start. Closing-line value is the expected value of the pick's price against the no-vig closing price at the same line; it is blank when the line moved or was pulled.`,
+      `<b>Grading:</b> from final scores and official box-score stats. A player who didn't play voids the pick, and a pick that can't be graded after 72 hours is voided and shown as void. Nothing is deleted.`,
+    ].map((x) => `<li>${x}</li>`).join("");
+  }
+
+  fetch("/api/track-record").then((r) => r.json()).then((d) => {
+    data = d;
+    tiles(d.overall);
+    chart("#chartUnits", "#tipUnits", d.series, "units", (v) => sgn(v) + " units");
+    chart("#chartClv", "#tipClv", d.series, "clv_avg", (v) => sgn(v) + "%");
+    breakdown(d); filters(); picks(); method(d.rules);
+    $("#fingerprint").textContent = `${d.ledger.ok ? "Ledger verified" : "LEDGER CHECK FAILED"} · ${d.ledger.picks} picks · head ${d.ledger.head}` + (d.since ? ` · started ${d.since.slice(0, 10)}` : "");
+  }).catch(() => { $("#note").textContent = "The track record couldn't be loaded. Please try again in a moment."; });
+
+  fetch("/api/me").then((r) => r.ok ? r.json() : null).then((me) => {
+    if (!me || !me.user) return;
+    $("#navLogin").hidden = true; const c = $("#navCta"); c.textContent = "Open Jaiden"; c.href = "/app";
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>

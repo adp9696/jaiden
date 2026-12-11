@@ -87,6 +87,12 @@ message to Jaiden. The trial is capped at 25 questions (`JAIDEN_TRIAL_QUESTIONS`
 
 **Margins.** Every turn's real cost is read from the session's `list_cost` and stored on the question; the admin page shows real cost per question by model, AI spend, Stripe fees and the month's margin. Each chat has a spend cap (`JAIDEN_BUDGET_SONNET`, default $4; `JAIDEN_BUDGET_OPUS`, default $8) after which the user is asked to start a new chat. `web_fetch` returns at most 8,000 tokens and tool results are trimmed to 20,000 characters. Signups are limited to 5 per IP per day and disposable email domains are refused.
 
+### Public track record
+
+`/track-record` is a public page with a daily, automatic ledger of Jaiden's own picks for NFL, NBA, MLB and NHL: game lines and player props, one flat unit each. Once a day (12:30 pm Eastern) a fixed rule picks the best prices at US books (game lines: at least 2% expected value against Pinnacle's no-vig line; props: a market edge of at least 1% **and** a game-log model edge of at least 3% on the same side). Each pick is chained to the previous one with a hash, so editing or deleting an old pick breaks the chain; the page shows the head hash, and the CSV export lists every hash. A few minutes before each game the closing line is captured (closing-line value, the earliest sign of skill), and the pick is graded from ESPN final scores and official box-score logs every 30 minutes. Players who don't play void the pick, and picks that can't be graded after 72 hours are shown as void, never dropped.
+
+It needs a **paid Odds API plan** (it uses roughly 100-250 credits a day; `JAIDEN_TRACKER_DAILY_CREDITS` caps it and a reserve is always left for users). Settings: `JAIDEN_TRACKER=0` turns it off (default on for the hosted app), the thresholds live in `jaiden/config.py`. From the admin page's API (`POST /api/admin/track/run?task=generate|close|grade`) you can trigger a job by hand. Save the ledger fingerprint now and then: it is the proof that nothing was changed later.
+
 ### Before you charge anyone
 
 1. **Check the policies.** Confirm Anthropic's current Usage Policy allows a sports-betting research product, and that Stripe will accept your business (gambling-related businesses can be restricted). Do this before switching Stripe to live mode.

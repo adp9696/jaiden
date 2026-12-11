@@ -1,14 +1,16 @@
 """HTTP helpers with a SQLite-backed TTL cache, plus a disk cache for large files."""
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import io
 import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import httpx
 import pandas as pd
@@ -26,6 +28,19 @@ TTL_FOREVER = 365 * 24 * 3600
 
 FILE_CACHE_DIR = config.CACHE_DIR
 log = logging.getLogger("jaiden.data")
+
+
+_fresh = contextvars.ContextVar("jaiden_fresh_reads", default=False)
+
+
+@contextmanager
+def fresh() -> Iterator[None]:
+    """Inside this block cached responses are ignored (results are still stored): used when grading finished games."""
+    token = _fresh.set(True)
+    try:
+        yield
+    finally:
+        _fresh.reset(token)
 
 
 class SourceError(RuntimeError):
@@ -68,7 +83,7 @@ def get_json(url: str, params: dict[str, Any] | None = None, ttl: float = TTL_LI
              headers: dict[str, str] | None = None, cache_key: str | None = None,
              on_response: Callable[[httpx.Response], None] | None = None) -> Any:
     key = cache_key or "json:" + url + "?" + json.dumps(params or {}, sort_keys=True)
-    if ttl > 0:
+    if ttl > 0 and not _fresh.get():
         hit = db.cache_get(key)
         if hit is not None:
             return hit
@@ -99,7 +114,7 @@ def get_csv(url: str, ttl: float = TTL_DAY, **read_kwargs: Any) -> pd.DataFrame:
     FILE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     name = hashlib.sha1(url.encode()).hexdigest()[:16] + ".csv"
     path = FILE_CACHE_DIR / name
-    if not path.exists() or (time.time() - path.stat().st_mtime) > ttl:
+    if not path.exists() or (time.time() - path.stat().st_mtime) > ttl or _fresh.get():
         try:
             with _client() as c:
                 r = c.get(url)

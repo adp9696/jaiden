@@ -69,6 +69,29 @@ ODDS_BOOKS = [b.strip() for b in os.getenv("JAIDEN_ODDS_BOOKS", ",".join([
     "circasports", "prizepicks", "underdog",
 ])).split(",") if b.strip()]
 
+# --- public track record ---------------------------------------------------------------------------
+# A daily, automatic, hash-chained ledger of Jaiden's own picks (game lines and player props), graded from final
+# results. Hosted by default; costs Odds API credits, so it needs a paid Odds API plan.
+TRACKER_ENABLED = os.getenv("JAIDEN_TRACKER", "1" if SAAS else "0") == "1"
+# Picks are only taken at these US-licensed books; the two sharp books are fetched only to price the fair line.
+TRACKER_PICK_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "hardrockbet"]
+TRACKER_FAIR_BOOKS = ["pinnacle", "betonlineag"]
+TRACKER_HORIZON_HOURS = 30
+TRACKER_MIN_EV = {"game": 2.0, "prop_market": 1.0, "prop_model": 3.0}   # percent
+TRACKER_MAX_PICKS = {"game": 5, "prop": 6}          # per league per daily run
+TRACKER_PRICE_RANGE = (-250, 300)                    # skip heavy favourites and long shots
+TRACKER_MIN_BOOKS = {"game": 4, "prop": 4}           # books quoting the market, so the fair line is meaningful
+TRACKER_MIN_GAMES = 15                                # game-log sample needed to model a prop
+TRACKER_PROP_EVENTS = 8                               # games per league scanned for props
+TRACKER_DAILY_CREDITS = int(os.getenv("JAIDEN_TRACKER_DAILY_CREDITS", "250"))
+TRACKER_CREDIT_RESERVE = int(os.getenv("JAIDEN_TRACKER_CREDIT_RESERVE", "60"))  # always left for users
+TRACKER_PROPS = {
+    "nba": ["points", "rebounds", "assists", "threes"],
+    "nfl": ["passing_yards", "rushing_yards", "receiving_yards", "receptions"],
+    "mlb": ["strikeouts", "hits", "total_bases"],
+    "nhl": ["shots_on_goal", "points", "saves"],
+}
+
 # Hosts Jaiden's built-in web_search / web_fetch may reach (sandbox networking is "limited").
 WEB_HOSTS = [
     "espn.com", "www.espn.com",

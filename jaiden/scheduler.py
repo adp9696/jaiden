@@ -136,6 +136,41 @@ def backup_db() -> str | None:
     return str(target)
 
 
+def track_generate() -> None:
+    from jaiden import tracker
+
+    try:
+        tracker.generate()
+    except Exception as e:  # pragma: no cover - logged for the operator
+        log.error("track record generation failed: %s", e)
+
+
+def track_close() -> None:
+    from jaiden import tracker
+
+    try:
+        tracker.capture_closing()
+    except Exception as e:  # pragma: no cover - logged for the operator
+        log.error("closing-line capture failed: %s", e)
+
+
+def track_grade() -> None:
+    from jaiden import tracker
+
+    try:
+        tracker.grade_pending()
+    except Exception as e:  # pragma: no cover - logged for the operator
+        log.error("pick grading failed: %s", e)
+
+
+def _add_tracker_jobs(sched, prices: bool) -> None:
+    """Track record: grading needs no Odds API credits; picks and closing lines do."""
+    sched.add_job(track_grade, "interval", minutes=30, id="track_grade", replace_existing=True)
+    if prices:
+        sched.add_job(track_generate, "cron", hour=12, minute=30, id="track_generate", replace_existing=True)
+        sched.add_job(track_close, "interval", minutes=5, id="track_close", replace_existing=True)
+
+
 def start():
     """Start the background scheduler (returns it, or None when there is nothing to schedule)."""
     snapshots = config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY
@@ -153,6 +188,8 @@ def start():
         sched.add_job(warm_history, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=2), id="warm_now")
     if config.SAAS:
         sched.add_job(backup_db, "cron", hour=4, minute=17, id="db_backup", replace_existing=True)
+    if config.TRACKER_ENABLED:
+        _add_tracker_jobs(sched, prices=bool(config.ODDS_API_KEY))
     if not snapshots:
         sched.start()
         return sched

@@ -9,6 +9,7 @@ import json
 import logging
 import queue
 import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from jaiden import auth, billing, config, plans, scheduler
+from jaiden import auth, billing, config, plans, scheduler, tracker
 from jaiden import tools as tool_pkg
 from jaiden.agent import runner
 from jaiden.analytics import odds_math as om
@@ -37,7 +38,7 @@ DIRECT_TOOLS = {"team_trends", "scan_slate", "player_prop_analysis", "get_odds",
 # With paying customers, direct calls stay cheap: no odds-credit or heavy research tools outside a counted question.
 SAAS_DIRECT_TOOLS = {"schedule", "bankroll_calc", "my_performance"}
 KEEPALIVE_SECONDS = 15
-PUBLIC_PAGES = {"/terms": "terms.html", "/privacy": "privacy.html", "/responsible-gambling": "responsible-gambling.html"}
+PUBLIC_PAGES = {"/track-record": "track-record.html", "/terms": "terms.html", "/privacy": "privacy.html", "/responsible-gambling": "responsible-gambling.html"}
 
 
 @asynccontextmanager
@@ -431,6 +432,35 @@ def convert(odds: int) -> dict[str, Any]:
     return {"decimal": om.american_to_decimal(odds), "implied_prob": om.implied_prob(odds)}
 
 
+# ------------------------------------------------------------------ public track record
+_track_cache: dict[str, Any] = {"at": 0.0, "data": None}
+
+
+@app.get("/api/track-record")
+def track_record() -> dict[str, Any]:
+    """Public: the whole ledger's results (no login). Cached for a minute."""
+    if time.time() - _track_cache["at"] > 60 or _track_cache["data"] is None:
+        _track_cache.update(at=time.time(), data=tracker.summary())
+    return _track_cache["data"]
+
+
+@app.get("/api/track-record/picks.csv", response_model=None)
+def track_record_csv() -> Response:
+    return Response(tracker.export_csv(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="jaiden-track-record.csv"'})
+
+
+@app.post("/api/admin/track/run")
+def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Run a tracker job now: generate (make today's picks), close (capture closing lines) or grade."""
+    fn = {"generate": tracker.generate, "close": tracker.capture_closing, "grade": tracker.grade_pending}.get(task)
+    if fn is None:
+        raise HTTPException(400, "task must be generate, close or grade")
+    threading.Thread(target=lambda: fn(), daemon=True).start()
+    _track_cache["at"] = 0.0
+    return {"started": task}
+
+
 # ------------------------------------------------------------------ admin
 @app.get("/api/admin/summary")
 def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
@@ -473,5 +503,7 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
         "odds_credits": odds_api.credits(),
         "agents": runner.agent_status(),
         "storage": db.storage_report(),
+        "tracker": {**tracker.summary(recent=0)["overall"], "enabled": config.TRACKER_ENABLED,
+                    "last_run": db.cache_get("tracker:last_run")},
         "users": users,
     }

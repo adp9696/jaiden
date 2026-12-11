@@ -1,0 +1,487 @@
+"""Public track record: a daily, automatic, tamper-evident ledger of Jaiden's own picks.
+
+Every day a fixed rule picks the best-priced game lines and player props for NFL, NBA, MLB and NHL:
+
+* Game lines: a price at a US book whose expected value against the sharp (Pinnacle) no-vig line is at least
+  `TRACKER_MIN_EV["game"]` percent.
+* Player props: a price whose edge against the market consensus is at least `prop_market` percent AND whose edge
+  against Jaiden's own game-log model is at least `prop_model` percent, on the same side.
+
+Each pick is one flat unit, stored with its price, book and fair line, and chained to the previous pick by a hash, so a
+past pick can't be edited or removed without breaking the chain. Minutes before the game the closing line is captured
+(closing-line value is the earliest honest sign of skill), and after the game the pick is graded from final results.
+Nothing is ever chosen after the fact: picks are never removed, and void or ungradable picks are counted and shown.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import math
+import statistics
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from jaiden import config
+from jaiden.analytics import market, props
+from jaiden.analytics import odds_math as om
+from jaiden.data import cache, espn, mlb, nba, nfl, nhl, odds_api
+from jaiden.store import db
+
+log = logging.getLogger("jaiden.tracker")
+ET = ZoneInfo("America/New_York")
+GAME_MARKETS = ("h2h", "spreads", "totals")
+# Earliest we try to grade after the scheduled start, by league (hours).
+MIN_HOURS_TO_GRADE = {"nba": 3.0, "nfl": 4.0, "mlb": 4.0, "nhl": 3.0}
+VOID_AFTER = timedelta(hours=72)
+CLOSE_WINDOW_BEFORE = timedelta(minutes=12)
+CLOSE_WINDOW_AFTER = timedelta(minutes=3)
+
+
+# ------------------------------------------------------------------ helpers
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        d = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _iso(d: datetime) -> str:
+    return d.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _books_csv() -> str:
+    return ",".join(dict.fromkeys(config.TRACKER_PICK_BOOKS + config.TRACKER_FAIR_BOOKS))
+
+
+def units_for(price: float, result: str) -> float:
+    """Profit in units for a flat 1-unit stake."""
+    if result == "win":
+        return round(om.american_to_decimal(price) - 1, 4)
+    if result == "loss":
+        return -1.0
+    return 0.0
+
+
+class Budget:
+    """Odds API credits the tracker may spend. Keeps a reserve for users' questions."""
+
+    def __init__(self) -> None:
+        self.start = db.get_api_usage("odds_api")["used"]
+
+    def spent(self) -> int:
+        return db.get_api_usage("odds_api")["used"] - self.start
+
+    def ok(self, cost: int, daily: bool = True) -> bool:
+        remaining = db.get_api_usage("odds_api")["remaining"]
+        if remaining is not None and remaining - cost < config.TRACKER_CREDIT_RESERVE:
+            return False
+        return (not daily) or self.spent() + cost <= config.TRACKER_DAILY_CREDITS
+
+
+def _in_horizon(commence: str | None, now: datetime) -> bool:
+    d = _parse(commence)
+    return bool(d) and now + timedelta(minutes=15) < d < now + timedelta(hours=config.TRACKER_HORIZON_HOURS)
+
+
+def _eligible(c: dict[str, Any], kind: str) -> bool:
+    lo, hi = config.TRACKER_PRICE_RANGE
+    return (c.get("price") is not None and lo <= c["price"] <= hi
+            and (c.get("books_in_market") or 0) >= config.TRACKER_MIN_BOOKS[kind])
+
+
+def _pick_row(sport: str, kind: str, c: dict[str, Any], e: dict[str, Any], stat: str | None = None,
+              model: dict[str, Any] | None = None) -> dict[str, Any]:
+    commence = _parse(e.get("commence_time")) or _now()
+    player = c.get("player") or None
+    return {
+        "pick_key": f"{e['id']}|{c['market']}|{player or ''}",
+        "sport": sport, "kind": kind, "event_id": e["id"],
+        "event": f"{e.get('away')} @ {e.get('home')}", "home": e.get("home"), "away": e.get("away"),
+        "commence_time": _iso(commence), "market": c["market"], "player": player, "stat": stat,
+        "selection": c["selection"], "point": c.get("point"), "book": c["book"], "price": int(c["price"]),
+        "fair_prob": c.get("fair_prob"), "fair_odds": c.get("fair_odds"), "fair_source": c.get("fair_source"),
+        "ev_pct": c.get("ev_pct"),
+        "model_prob": None if not model else round(model["model_prob"], 4),
+        "model_ev_pct": None if not model else model["model_ev_pct"],
+        "sample_n": None if not model else model["n"],
+    }
+
+
+# ------------------------------------------------------------------ 1. daily picks
+def _game_picks(sport: str, now: datetime, budget: Budget) -> int:
+    if not budget.ok(len(GAME_MARKETS)):
+        log.info("tracker: skipping %s game lines (credit budget)", sport)
+        return 0
+    evs = odds_api.odds(sport, ",".join(GAME_MARKETS), books_csv=_books_csv(), ttl=0)
+    found: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for e in evs:
+        if not _in_horizon(e.get("commence_time"), now):
+            continue
+        for m in GAME_MARKETS:
+            cands = [c for c in market.edges(e, m, config.TRACKER_PICK_BOOKS, config.TRACKER_MIN_EV["game"])
+                     if _eligible(c, "game")]
+            if cands:
+                found.append((max(cands, key=lambda c: c["ev_pct"]), e))
+    found.sort(key=lambda t: -t[0]["ev_pct"])
+    added = 0
+    for c, e in found[: config.TRACKER_MAX_PICKS["game"] * 2]:
+        if added >= config.TRACKER_MAX_PICKS["game"]:
+            break
+        if db.add_pick(_pick_row(sport, "game", c, e)):
+            added += 1
+    return added
+
+
+def _player_log(sport: str, player: str, stat: str) -> dict[str, Any]:
+    return {"nba": nba.player_log, "nfl": nfl.player_log, "mlb": mlb.player_log, "nhl": nhl.player_log}[sport](player, stat)
+
+
+def model_prop(sport: str, player: str, stat: str, line: float, side: str, price: int) -> dict[str, Any] | None:
+    """Jaiden's own game-log estimate for one side of a prop, or None when there isn't enough history."""
+    games = _player_log(sport, player, stat)["games"]
+    if sport == "nba":
+        games = [g for g in games if g.get("minutes", 1) > 0]
+    vals = [g["value"] for g in games]
+    if len(vals) < config.TRACKER_MIN_GAMES:
+        return None
+    m = props.model_prob(vals, line)
+    if m.get("p_over") is None:
+        return None
+    po, pu = m["p_over"], m["p_under"]
+    p = (po if side == "Over" else pu) / max(po + pu, 1e-9)
+    return {"model_prob": p, "model_ev_pct": round(om.ev_pct(p, price), 2), "n": len(vals)}
+
+
+def _prop_picks(sport: str, now: datetime, budget: Budget) -> int:
+    stats = config.TRACKER_PROPS[sport]
+    key_by_stat = {s: odds_api.PROP_MARKETS[sport][s] for s in stats}
+    stat_by_key = {v: k for k, v in key_by_stat.items()}
+    keys = list(key_by_stat.values())
+    evs = [e for e in odds_api.events(sport) if _in_horizon(e.get("commence_time"), now)]
+    evs.sort(key=lambda e: e["commence_time"])
+    cands: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for ev in evs[: config.TRACKER_PROP_EVENTS]:
+        if not budget.ok(len(keys)):
+            log.info("tracker: stopping %s props (credit budget)", sport)
+            break
+        try:
+            e = odds_api.event_odds(sport, ev["id"], ",".join(keys), books_csv=_books_csv(), ttl=0)
+        except cache.SourceError as err:
+            log.warning("tracker: props for %s failed: %s", ev.get("id"), err)
+            continue
+        for k in keys:
+            for c in market.edges(e, k, config.TRACKER_PICK_BOOKS, config.TRACKER_MIN_EV["prop_market"]):
+                if c.get("player") and c["selection"] in ("Over", "Under") and c.get("point") is not None \
+                        and _eligible(c, "prop"):
+                    c["stat"] = stat_by_key[k]
+                    cands.append((c, e))
+    # best price per player, strongest market edges first; then check each against the game-log model
+    best: dict[tuple, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for c, e in cands:
+        k = (e["id"], c["player"])
+        if k not in best or c["ev_pct"] > best[k][0]["ev_pct"]:
+            best[k] = (c, e)
+    ranked = sorted(best.values(), key=lambda t: -t[0]["ev_pct"])[: config.TRACKER_MAX_PICKS["prop"] * 3]
+    picks: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+    for c, e in ranked:
+        try:
+            m = model_prop(sport, c["player"], c["stat"], c["point"], c["selection"], c["price"])
+        except Exception as err:  # unknown player name, stat not available: not a pick
+            log.info("tracker: no model for %s %s: %s", c["player"], c["stat"], err)
+            continue
+        if m and m["model_ev_pct"] >= config.TRACKER_MIN_EV["prop_model"]:
+            picks.append((c, e, m))
+    picks.sort(key=lambda t: -(t[0]["ev_pct"] + t[2]["model_ev_pct"]))
+    added = 0
+    for c, e, m in picks:
+        if added >= config.TRACKER_MAX_PICKS["prop"]:
+            break
+        if db.add_pick(_pick_row(sport, "prop", c, e, stat=c["stat"], model=m)):
+            added += 1
+    return added
+
+
+def generate(now: datetime | None = None, sports: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """Make today's picks. Safe to run more than once a day: a market that already has a pick is skipped."""
+    if not config.ODDS_API_KEY:
+        return {"skipped": "ODDS_API_KEY is not set"}
+    now = now or _now()
+    budget = Budget()
+    out: dict[str, Any] = {}
+    for sport in sports or config.SPORTS:
+        res = {"game": 0, "prop": 0}
+        for kind, fn in (("game", _game_picks), ("prop", _prop_picks)):
+            try:
+                res[kind] = fn(sport, now, budget)
+            except cache.SourceError as err:
+                log.warning("tracker: %s %s picks failed: %s", sport, kind, err)
+                res[f"{kind}_error"] = str(err)[:120]
+        out[sport] = res
+    out["credits_used"] = budget.spent()
+    out["ran_at"] = _iso(now)
+    db.cache_set("tracker:last_run", out, 400 * 86400)
+    log.info("tracker run: %s", out)
+    return out
+
+
+# ------------------------------------------------------------------ 2. closing line
+def _closing_fair(event: dict[str, Any], pick: dict[str, Any]) -> float | None:
+    """The no-vig closing probability of the picked side at the picked line, or None if that line is gone."""
+    for p in market.board(event, pick["market"]):
+        if (p["description"] or None) != (pick["player"] or None):
+            continue
+        if pick["market"] == "totals" or pick["market"] not in ("h2h", "spreads"):
+            same = p["line"] is not None and abs(p["line"] - pick["point"]) < 1e-9
+        elif pick["market"] == "spreads":
+            same = p["line"] is not None and abs(abs(p["line"]) - abs(pick["point"])) < 1e-9
+        else:
+            same = True
+        if not same:
+            continue
+        for s in p["sides"]:
+            if s["selection"] == pick["selection"] and (pick["market"] == "h2h" or s["point"] == pick["point"]):
+                return s["fair_prob"]
+    return None
+
+
+def capture_closing(now: datetime | None = None) -> int:
+    """Run every few minutes: for picks about to start, record the closing no-vig price of the picked side."""
+    if not config.ODDS_API_KEY:
+        return 0
+    now = now or _now()
+    rows = db.list_picks("close_at IS NULL AND result='pending' AND commence_time > ? AND commence_time <= ?",
+                         (_iso(now - CLOSE_WINDOW_AFTER), _iso(now + CLOSE_WINDOW_BEFORE)))
+    if not rows:
+        return 0
+    budget = Budget()
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault((r["sport"], r["event_id"]), []).append(r)
+    done = 0
+    for (sport, event_id), picks in groups.items():
+        markets = sorted({p["market"] for p in picks})
+        if not budget.ok(len(markets), daily=False):
+            continue
+        try:
+            e = odds_api.event_odds(sport, event_id, ",".join(markets), books_csv=_books_csv(), ttl=60)
+        except cache.SourceError as err:
+            log.warning("tracker: closing odds for %s failed: %s", event_id, err)
+            continue
+        for p in picks:
+            fair = _closing_fair(e, p)
+            ch: dict[str, Any] = {"close_at": _iso(now)}
+            if fair:
+                ch.update(close_fair_prob=round(fair, 4), close_point=p["point"],
+                          clv_pct=round(om.ev_pct(fair, p["price"]), 2))
+            else:
+                ch["close_note"] = "line moved or was pulled before the close"
+            db.update_pick(p["id"], ch)
+            done += 1
+    return done
+
+
+# ------------------------------------------------------------------ 3. grading
+def _result(actual: float, point: float, side: str) -> str:
+    if actual == point:
+        return "push"
+    return "win" if (actual > point) == (side == "Over") else "loss"
+
+
+def _find_final(pick: dict[str, Any]) -> dict[str, Any] | None:
+    start = _parse(pick["commence_time"])
+    days = {start.date(), (start - timedelta(days=1)).date(), start.astimezone(ET).date()}
+    for d in sorted(days):
+        try:
+            with cache.fresh():
+                games = espn.scoreboard(pick["sport"], d)
+        except cache.SourceError:
+            continue
+        for g in games:
+            when = _parse(g.get("date"))
+            if g["home"] == pick["home"] and g["away"] == pick["away"] and when and abs(when - start) < timedelta(hours=14):
+                return g
+    return None
+
+
+def grade_game(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
+    g = _find_final(pick)
+    if not g or not g.get("completed") or g.get("home_score") is None:
+        return None
+    hs, as_ = float(g["home_score"]), float(g["away_score"])
+    m, sel = pick["market"], pick["selection"]
+    if m == "totals":
+        return _result(hs + as_, pick["point"], sel), hs + as_, None
+    mine, theirs = (hs, as_) if sel == pick["home"] else (as_, hs)
+    if m == "h2h":
+        return ("push" if mine == theirs else "win" if mine > theirs else "loss"), mine - theirs, None
+    margin = mine - theirs + pick["point"]
+    return ("push" if margin == 0 else "win" if margin > 0 else "loss"), mine - theirs, None
+
+
+def _to_date(s: str | None) -> date | None:
+    """Game-log dates come as 2026-03-05 (NHL, MLB) or MAR 05, 2026 (NBA)."""
+    s = (s or "").strip()
+    for text, fmt in ((s[:10], "%Y-%m-%d"), (s, "%b %d, %Y")):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _nfl_week(pick: dict[str, Any]) -> tuple[int, int] | None:
+    g = nfl.games()
+    when = _parse(pick["commence_time"]).astimezone(ET).date()
+    sub = g[(g["home"] == pick["home"]) & (g["away"] == pick["away"])]
+    for r in sub.itertuples():
+        if abs((r.date.date() - when).days) <= 1:
+            return int(r.season), int(r.week)
+    return None
+
+
+def grade_prop(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
+    with cache.fresh():
+        log_ = _player_log(pick["sport"], pick["player"], pick["stat"])
+    games = log_["games"]
+    start = _parse(pick["commence_time"])
+    teams_ = {pick["home"], pick["away"]}
+    if pick["sport"] == "nfl":
+        sw = _nfl_week(pick)
+        hit = [g for g in games if sw and (g.get("season"), g.get("week")) == sw]
+    else:
+        want = start.astimezone(ET).date()
+        hit = []
+        for g in games:
+            d = _to_date(g.get("date"))
+            if d and abs((d - want).days) <= 1 and g.get("opp") in teams_:
+                hit.append(g)
+    if not hit:
+        return None  # not in the log yet (or the player did not play)
+    if len(hit) > 1:
+        return "void", 0.0, "two games against the same opponent that day; not graded"
+    g = hit[0]
+    if pick["sport"] == "nba" and not g.get("minutes"):
+        return "void", 0.0, "did not play"
+    return _result(g["value"], pick["point"], pick["selection"]), float(g["value"]), None
+
+
+def grade_pending(now: datetime | None = None) -> dict[str, int]:
+    """Grade every pick whose game should be over. Picks that can't be graded 72 hours after the start are voided
+    (and shown as void), never silently dropped."""
+    now = now or _now()
+    out = {"graded": 0, "void": 0, "waiting": 0}
+    for p in db.list_picks("result='pending'", order="commence_time"):
+        start = _parse(p["commence_time"])
+        if now < start + timedelta(hours=MIN_HOURS_TO_GRADE[p["sport"]]):
+            continue
+        res = None
+        try:
+            res = grade_game(p) if p["kind"] == "game" else grade_prop(p)
+        except Exception as err:  # source down, player not found: try again next time
+            log.info("tracker: could not grade pick %s: %s", p["id"], err)
+        ch: dict[str, Any] = {}
+        if res is None:
+            if now < start + VOID_AFTER:
+                out["waiting"] += 1
+                continue
+            res = ("void", 0.0, "no final result was available after 72 hours")
+        result, actual, note = res
+        ch.update(result=result, actual=actual, units=units_for(p["price"], result), graded_at=_iso(now),
+                  grade_note=note)
+        if not p["close_at"]:
+            ch.update(close_at=_iso(now), close_note="closing line was not captured")
+        db.update_pick(p["id"], ch)
+        out["void" if result == "void" else "graded"] += 1
+    return out
+
+
+# ------------------------------------------------------------------ 4. what the public page shows
+def _mean_se(xs: list[float]) -> tuple[float | None, float | None]:
+    if not xs:
+        return None, None
+    m = statistics.fmean(xs)
+    se = statistics.stdev(xs) / math.sqrt(len(xs)) if len(xs) > 1 else None
+    return m, se
+
+
+def _block(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    done = [r for r in rows if r["result"] in ("win", "loss", "push")]
+    units = [r["units"] for r in done]
+    clv = [r["clv_pct"] for r in rows if r["clv_pct"] is not None]
+    mean_u, se_u = _mean_se(units)
+    mean_c, se_c = _mean_se(clv)
+    return {
+        "picks": len(rows), "graded": len(done),
+        "wins": sum(r["result"] == "win" for r in done), "losses": sum(r["result"] == "loss" for r in done),
+        "pushes": sum(r["result"] == "push" for r in done),
+        "void": sum(r["result"] == "void" for r in rows), "pending": sum(r["result"] == "pending" for r in rows),
+        "units": round(sum(units), 2),
+        "roi_pct": None if mean_u is None else round(mean_u * 100, 1),
+        "roi_ci95": None if se_u is None else round(1.96 * se_u * 100, 1),
+        "clv_n": len(clv),
+        "clv_avg_pct": None if mean_c is None else round(mean_c, 2),
+        "clv_ci95": None if se_c is None else round(1.96 * se_c, 2),
+        "clv_positive_pct": None if not clv else round(sum(c > 0 for c in clv) / len(clv) * 100, 1),
+    }
+
+
+def summary(recent: int = 150) -> dict[str, Any]:
+    rows = db.list_picks(order="id")
+    chain = db.verify_pick_chain()
+    by_sport = {s: _block([r for r in rows if r["sport"] == s]) for s in config.SPORTS}
+    by_kind = {k: _block([r for r in rows if r["kind"] == k]) for k in ("game", "prop")}
+    series, units, clv_sum, clv_n = [], 0.0, 0.0, 0
+    daily: dict[str, dict[str, float]] = {}
+    for r in sorted(rows, key=lambda r: r["commence_time"]):
+        day = _parse(r["commence_time"]).astimezone(ET).date().isoformat()
+        d = daily.setdefault(day, {"units": 0.0, "clv": 0.0, "clv_n": 0, "picks": 0})
+        d["picks"] += 1
+        if r["result"] in ("win", "loss", "push"):
+            d["units"] += r["units"]
+        if r["clv_pct"] is not None:
+            d["clv"] += r["clv_pct"]
+            d["clv_n"] += 1
+    for day in sorted(daily):
+        d = daily[day]
+        units += d["units"]
+        clv_sum += d["clv"]
+        clv_n += d["clv_n"]
+        series.append({"date": day, "picks": d["picks"], "units": round(units, 2),
+                       "clv_avg": None if not clv_n else round(clv_sum / clv_n, 2)})
+    shown = [{k: r[k] for k in ("id", "created_at", "sport", "kind", "event", "commence_time", "market", "player", "stat",
+                                "selection", "point", "book", "price", "fair_odds", "fair_source", "ev_pct", "model_prob",
+                                "model_ev_pct", "close_fair_prob", "clv_pct", "close_note", "result", "actual", "units",
+                                "grade_note", "hash")} for r in reversed(rows[-recent:] if recent else [])]
+    return {
+        "since": rows[0]["created_at"] if rows else None,
+        "overall": _block(rows), "by_sport": by_sport, "by_kind": by_kind, "series": series, "recent": shown,
+        "ledger": {"ok": chain["ok"], "picks": chain["picks"], "head": chain["head"]},
+        "rules": {"stake": "1 unit flat", "game_min_ev_pct": config.TRACKER_MIN_EV["game"],
+                  "prop_min_market_ev_pct": config.TRACKER_MIN_EV["prop_market"],
+                  "prop_min_model_ev_pct": config.TRACKER_MIN_EV["prop_model"],
+                  "max_per_league": config.TRACKER_MAX_PICKS, "books": config.TRACKER_PICK_BOOKS,
+                  "horizon_hours": config.TRACKER_HORIZON_HOURS},
+    }
+
+
+CSV_FIELDS = ("id", "created_at", "sport", "kind", "event", "commence_time", "market", "player", "stat", "selection",
+              "point", "book", "price", "fair_prob", "fair_source", "ev_pct", "model_prob", "model_ev_pct", "sample_n",
+              "close_fair_prob", "clv_pct", "result", "actual", "units", "graded_at", "prev_hash", "hash")
+
+
+def export_csv() -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(CSV_FIELDS)
+    for r in db.list_picks(order="id"):
+        w.writerow([r.get(k) for k in CSV_FIELDS])
+    return buf.getvalue()

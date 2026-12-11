@@ -1,6 +1,7 @@
 """SQLite persistence: profile, bet log, odds snapshots, chat→session map, HTTP cache."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -61,6 +62,46 @@ CREATE TABLE IF NOT EXISTS odds_snapshots (
     point REAL
 );
 CREATE INDEX IF NOT EXISTS idx_snap_event ON odds_snapshots(event_id, market, taken_at);
+CREATE TABLE IF NOT EXISTS picks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pick_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    sport TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    event TEXT,
+    home TEXT,
+    away TEXT,
+    commence_time TEXT NOT NULL,
+    market TEXT NOT NULL,
+    player TEXT,
+    stat TEXT,
+    selection TEXT NOT NULL,
+    point REAL,
+    book TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    fair_prob REAL,
+    fair_odds INTEGER,
+    fair_source TEXT,
+    ev_pct REAL,
+    model_prob REAL,
+    model_ev_pct REAL,
+    sample_n INTEGER,
+    prev_hash TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    close_at TEXT,
+    close_fair_prob REAL,
+    close_point REAL,
+    clv_pct REAL,
+    close_note TEXT,
+    result TEXT NOT NULL DEFAULT 'pending',
+    actual REAL,
+    units REAL,
+    graded_at TEXT,
+    grade_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_picks_commence ON picks(commence_time);
+CREATE INDEX IF NOT EXISTS idx_picks_result ON picks(result);
 CREATE TABLE IF NOT EXISTS closing_lines (
     sport TEXT NOT NULL,
     event_id TEXT NOT NULL,
@@ -720,6 +761,73 @@ def yearly_paying() -> dict[str, int]:
         return {r["plan"]: r["n"] for r in c.execute(
             "SELECT plan, COUNT(*) n FROM users WHERE billing_interval='year' AND subscription_status='active' "
             "GROUP BY plan").fetchall()}
+
+
+# ---------------------------------------------------------------- track record (picks)
+# Fields fixed at creation. They are covered by the hash chain, so they can never be edited without the chain breaking.
+PICK_FIXED = ("created_at", "sport", "kind", "event_id", "event", "home", "away", "commence_time", "market", "player",
+              "stat", "selection", "point", "book", "price", "fair_prob", "fair_odds", "fair_source", "ev_pct",
+              "model_prob", "model_ev_pct", "sample_n")
+PICK_RESULT_FIELDS = ("close_at", "close_fair_prob", "close_point", "clv_pct", "close_note",
+                      "result", "actual", "units", "graded_at", "grade_note")
+GENESIS = "genesis"
+
+
+def pick_hash(prev_hash: str, pick: dict[str, Any]) -> str:
+    body = json.dumps({k: pick.get(k) for k in PICK_FIXED}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(f"{prev_hash}|{pick['pick_key']}|{body}".encode()).hexdigest()
+
+
+def add_pick(pick: dict[str, Any]) -> int | None:
+    """Append one pick to the ledger. Returns its id, or None when that event+market(+player) was already picked."""
+    with connect() as c:
+        if c.execute("SELECT 1 FROM picks WHERE pick_key=?", (pick["pick_key"],)).fetchone():
+            return None
+        row = c.execute("SELECT hash FROM picks ORDER BY id DESC LIMIT 1").fetchone()
+        prev = row["hash"] if row else GENESIS
+        pick = {**pick, "created_at": pick.get("created_at") or now_iso()}
+        digest = pick_hash(prev, pick)
+        cols = ["pick_key", *PICK_FIXED, "prev_hash", "hash"]
+        cur = c.execute(f"INSERT INTO picks({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
+                        (pick["pick_key"], *[pick.get(k) for k in PICK_FIXED], prev, digest))
+        return int(cur.lastrowid)
+
+
+def update_pick(pick_id: int, changes: dict[str, Any]) -> None:
+    """Record a closing line or a result. Only result fields can change, and a graded pick is final."""
+    cols = [k for k in changes if k in PICK_RESULT_FIELDS]
+    if not cols:
+        return
+    with connect() as c:
+        row = c.execute("SELECT result, close_at FROM picks WHERE id=?", (pick_id,)).fetchone()
+        if not row:
+            return
+        if row["result"] != "pending" and any(k in cols for k in ("result", "actual", "units", "graded_at", "grade_note")):
+            return  # already graded
+        if row["close_at"] and "close_at" in cols:
+            return  # the closing line is captured once
+        c.execute(f"UPDATE picks SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?",
+                  (*[changes[k] for k in cols], pick_id))
+
+
+def list_picks(where: str = "", args: tuple = (), order: str = "id", limit: int | None = None) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM picks" + (f" WHERE {where}" if where else "") + f" ORDER BY {order}"
+    if limit:
+        sql += f" LIMIT {int(limit)}"
+    with connect() as c:
+        return [dict(r) for r in c.execute(sql, args).fetchall()]
+
+
+def verify_pick_chain() -> dict[str, Any]:
+    """Recompute every hash in order. ok=False (and the first bad pick id) means a past row was altered."""
+    prev, n = GENESIS, 0
+    with connect() as c:
+        for r in c.execute("SELECT * FROM picks ORDER BY id"):
+            r = dict(r)
+            if r["prev_hash"] != prev or pick_hash(prev, r) != r["hash"]:
+                return {"ok": False, "picks": n, "first_bad_id": r["id"], "head": prev}
+            prev, n = r["hash"], n + 1
+    return {"ok": True, "picks": n, "head": prev}
 
 
 BACKUP_MIN_FREE_MB = 50

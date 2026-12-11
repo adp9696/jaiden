@@ -49,6 +49,7 @@
     tile("Users", users.toLocaleString(), `${paying} paying · ${trialing} in trial`) +
     tile("AI spend this month", money(d.est_ai_spend_month_total), Object.entries(d.est_ai_spend_month).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "none yet") +
     tile("Real cost per question", Object.entries(d.cost_measured || {}).map(([k, v]) => v.avg_cost == null ? `${k} ?` : `${k} $${v.avg_cost.toFixed(2)}`).join(" · ") || "no data yet", Object.entries(d.cost_measured || {}).map(([k, v]) => `${k}: ${v.measured}/${v.questions} measured`).join(" · ")) +
+    tile("Track record", `${d.tracker.picks} picks`, `${d.tracker.graded} graded · ${d.tracker.pending} pending · CLV ${d.tracker.clv_avg_pct == null ? "n/a" : d.tracker.clv_avg_pct + "%"}${d.tracker.enabled ? "" : " · tracker is off"}${d.tracker.last_run && d.tracker.last_run.ran_at ? " · last run " + d.tracker.last_run.ran_at.slice(0, 16).replace("T", " ") : ""}`) +
     tile("Odds API credits left", c.remaining != null ? Number(c.remaining).toLocaleString() : "?", `${Number(c.used || 0).toLocaleString()} used`) +
     (d.storage && d.storage.disk ? (() => {
       const k = d.storage.disk, low = k.free_mb < Math.max(150, 0.15 * k.total_mb), r = d.storage.rows || {};
