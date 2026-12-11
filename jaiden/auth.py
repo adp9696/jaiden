@@ -72,6 +72,7 @@ class RateLimiter:
 
 login_limiter = RateLimiter(10, 15 * 60)    # per IP and per email
 signup_limiter = RateLimiter(5, 24 * 60 * 60)   # per IP per day (free accounts cost real money to serve)
+waitlist_limiter = RateLimiter(8, 60 * 60)   # per IP per hour
 reset_limiter = RateLimiter(5, 60 * 60)     # per IP and per email
 
 

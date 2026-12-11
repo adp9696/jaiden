@@ -168,3 +168,15 @@ footer.site-foot .rg { flex-basis: 100%; }
   .beta-pill { margin-left: 4px; padding: 1px 6px; font-size: 9.5px; }
   .topbar nav .btn.sm { padding: 7px 11px; }
 }
+
+.waitlist { text-align: center; max-width: 620px; margin: 0 auto; padding: 0 16px; }
+.wl-form { display: flex; gap: 10px; margin: 22px auto 0; max-width: 520px; }
+.wl-form input[type=email] { flex: 1; min-width: 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface, #fff); color: var(--text); font: inherit; }
+.wl-form input[type=email]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wl-trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.wl-msg { min-height: 22px; margin: 12px 0 0; font-size: 15px; }
+.wl-msg.ok { color: var(--accent-text); font-weight: 600; }
+.wl-msg.err { color: #c2410c; }
+@media (max-width: 480px) { .wl-form { flex-direction: column; } }
+.site [hidden] { display: none !important; }
+.waitlist .note { display: block; margin-top: 10px; color: var(--text-3, #6b7686); }

@@ -19,7 +19,7 @@
     <nav>
       <a href="#how" class="hide-sm">How it works</a>
       <a href="/track-record" class="hide-sm">Track record</a>
-      <a href="#pricing" class="hide-sm">Pricing</a>
+      <a href="#pricing" class="hide-sm" id="navPricing">Pricing</a>
       <a href="/login" id="navLogin">Log in</a>
       <a href="/login#signup" class="btn solid sm" id="navCta">Start free</a>
     </nav>
@@ -33,7 +33,7 @@
     <p class="lede">Ask Jaiden about any game, prop or trend. It pulls live prices from 20 sportsbooks, strips the vig to find the fair line, checks the trend against years of results and sizes the bet to your bankroll.</p>
     <div class="ctas">
       <a href="/login#signup" class="btn solid">Ask 3 questions free</a>
-      <a href="#pricing" class="btn ghost">See plans</a>
+      <a href="#pricing" class="btn ghost" id="seePlans">See plans</a>
     </div>
     <small class="note">No card needed for the free plan. 21+ only.</small>
     <p class="beta-note beta-only" hidden><b>Jaiden is in beta.</b> Free accounts are open now and paid plans open later. Jaiden also logs a daily slate of picks in public as a test of its analysis: see the <a href="/track-record">track record</a>.</p>
@@ -110,11 +110,24 @@
   </section>
 
   <section class="block wrap" id="pricing">
+    <div class="waitlist beta-only" id="waitlistBox" hidden>
+      <h2>Paid plans are coming</h2>
+      <p class="sub">Jaiden is free to use during the beta. If you might want a paid plan when they open, leave your email and we will tell you. Completely optional.</p>
+      <form id="waitlistForm" class="wl-form" novalidate>
+        <input type="email" name="email" id="wlEmail" placeholder="you@example.com" autocomplete="email" aria-label="Email address" required>
+        <input type="text" name="website" id="wlWebsite" tabindex="-1" autocomplete="off" aria-hidden="true" class="wl-trap">
+        <button type="submit" class="btn solid" id="wlBtn">Notify me</button>
+      </form>
+      <p class="wl-msg" id="wlMsg" role="status"></p>
+      <small class="note">We only use it to tell you when paid plans open. No spam, and you can ask us to delete it any time.</small>
+    </div>
+    <div id="plansBox">
     <h2>Simple pricing</h2>
     <p class="sub">Research that shows its work, with live prices from 20 sportsbooks. Cancel anytime.</p>
     <div class="billing-toggle" id="billingToggle" role="group" aria-label="Billing period"><button type="button" data-interval="month" aria-pressed="true">Monthly</button><button type="button" data-interval="year" aria-pressed="false">Yearly <span>save 37%</span></button></div>
     <div class="plans" id="plans"></div>
     <p class="trial-note" id="trialNote">Paid plans start with a 7-day free trial. You won't be charged if you cancel before it ends.</p>
+    </div>
   </section>
 
   <section class="block wrap" id="faq">
@@ -154,6 +167,24 @@
   };
   const beta = !!document.querySelector(".beta-pill");
   document.querySelectorAll(".beta-only").forEach((el) => { el.hidden = !beta; });
+  if (beta) {
+    document.getElementById("plansBox").hidden = true;
+    document.getElementById("seePlans").hidden = true;
+    document.getElementById("navPricing").textContent = "Waitlist";
+    const form = document.getElementById("waitlistForm"), msg = document.getElementById("wlMsg"), btn = document.getElementById("wlBtn");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      msg.className = "wl-msg"; msg.textContent = "";
+      btn.disabled = true;
+      try {
+        const r = await fetch("/api/waitlist", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: document.getElementById("wlEmail").value, website: document.getElementById("wlWebsite").value }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Something went wrong. Please try again.");
+        form.hidden = true; msg.className = "wl-msg ok"; msg.textContent = "Thanks, you're on the list.";
+      } catch (err) { msg.className = "wl-msg err"; msg.textContent = err.message; btn.disabled = false; }
+    });
+  }
   if (beta) document.getElementById("trialNote").textContent = "Paid plans open after the beta. Free accounts are open now.";
   let yearly = false;
   const render = (plans) => {

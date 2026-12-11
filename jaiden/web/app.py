@@ -137,6 +137,11 @@ class LoginIn(BaseModel):
     password: str
 
 
+class WaitlistIn(BaseModel):
+    email: str
+    website: str = ""   # honeypot: real visitors never fill this in
+
+
 class ForgotIn(BaseModel):
     email: str
 
@@ -249,6 +254,23 @@ def plan_list() -> list[dict[str, Any]]:
 def _saas_only() -> None:
     if not config.SAAS:
         raise HTTPException(404, "Accounts are only used when JAIDEN_MODE=saas.")
+
+
+# ------------------------------------------------------------------ waitlist
+@app.post("/api/waitlist")
+def join_waitlist(body: WaitlistIn, request: Request) -> dict[str, bool]:
+    """Voluntary email list for people who may buy a plan once paid plans open."""
+    _saas_only()
+    auth._limit(auth.waitlist_limiter, auth.client_ip(request))
+    email = auth.normalize_email(body.email)
+    if body.website:          # a bot filled the hidden field: pretend it worked
+        return {"ok": True}
+    if len(email) > 254 or not auth.EMAIL_RE.match(email):
+        raise HTTPException(400, "Enter a valid email address.")
+    if email.rsplit("@", 1)[-1] in auth.DISPOSABLE_DOMAINS:
+        raise HTTPException(400, "Please use a permanent email address.")
+    db.add_waitlist(email)    # a repeat signup is fine and looks the same
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ billing
@@ -472,6 +494,13 @@ def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_us
 
 
 # ------------------------------------------------------------------ admin
+@app.get("/api/admin/waitlist.csv")
+def admin_waitlist_csv(_: dict[str, Any] = Depends(admin_user)) -> Response:
+    rows = db.list_waitlist()
+    body = "email,joined\n" + "".join(f"{r['email']},{r['created_at']}\n" for r in rows)
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": "attachment; filename=waitlist.csv"})
+
+
 @app.get("/api/admin/summary")
 def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
@@ -513,6 +542,7 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
         "odds_credits": odds_api.credits(),
         "agents": runner.agent_status(),
         "storage": db.storage_report(),
+        "waitlist": db.waitlist_count(),
         "tracker": {**tracker.summary(recent=0)["overall"], "enabled": config.TRACKER_ENABLED,
                     "last_run": db.cache_get("tracker:last_run")},
         "users": users,

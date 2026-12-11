@@ -25,7 +25,7 @@ def saas(monkeypatch):
     monkeypatch.setattr(config, "ADMIN_EMAILS", {"boss@example.com"})
     monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", WHSEC)
     monkeypatch.setattr(config, "DAILY_QUESTION_LIMIT", 0)
-    for lim in (auth.login_limiter, auth.signup_limiter, auth.reset_limiter):
+    for lim in (auth.login_limiter, auth.signup_limiter, auth.reset_limiter, auth.waitlist_limiter):
         lim.reset()
     web._turns.clear()
     yield
@@ -492,3 +492,27 @@ def test_beta_blocks_checkout_and_marks_pages(monkeypatch):
     assert 'class="beta-pill"' in c.get("/").text and 'class="beta-pill"' in c.get("/track-record").text
     monkeypatch.setattr(config, "BETA", False)
     assert 'class="beta-pill"' not in c.get("/").text
+
+
+def test_waitlist_collects_emails_once_and_only_admins_read_them():
+    c = client()
+    assert c.post("/api/waitlist", json={"email": "Fan@Example.com "}).json() == {"ok": True}
+    assert c.post("/api/waitlist", json={"email": "fan@example.com"}).json() == {"ok": True}   # repeat is fine
+    assert [r["email"] for r in db.list_waitlist()] == ["fan@example.com"]
+    assert c.post("/api/waitlist", json={"email": "nope"}).status_code == 400
+    assert c.post("/api/waitlist", json={"email": "x@mailinator.com"}).status_code == 400
+    # a bot that fills the hidden field is silently ignored
+    assert c.post("/api/waitlist", json={"email": "bot@example.com", "website": "http://spam"}).json() == {"ok": True}
+    assert db.waitlist_count() == 1
+    # the list is private
+    assert c.get("/api/admin/waitlist.csv").status_code in (401, 403)
+    admin = signup("boss@example.com")
+    csv = admin.get("/api/admin/waitlist.csv")
+    assert csv.status_code == 200 and "fan@example.com" in csv.text
+    assert admin.get("/api/admin/summary").json()["waitlist"] == 1
+
+
+def test_waitlist_is_rate_limited_per_ip():
+    c = client()
+    codes = [c.post("/api/waitlist", json={"email": f"p{i}@example.com"}).status_code for i in range(10)]
+    assert codes.count(200) == 8 and 429 in codes

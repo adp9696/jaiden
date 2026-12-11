@@ -148,6 +148,10 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_users_customer ON users(stripe_customer_id);
+CREATE TABLE IF NOT EXISTS waitlist (
+    email TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS auth_sessions (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -618,6 +622,23 @@ def update_user(user_id: str, **changes: Any) -> dict[str, Any] | None:
             c.execute(f"UPDATE users SET {', '.join(f'{k}=?' for k in cols)} WHERE id=?",
                       (*[changes[k] for k in cols], user_id))
     return get_user(user_id)
+
+
+def add_waitlist(email: str) -> bool:
+    """Save an email for the paid-plan waitlist. False when it was already there."""
+    with connect() as c:
+        cur = c.execute("INSERT OR IGNORE INTO waitlist(email, created_at) VALUES(?,?)", (email.strip().lower(), now_iso()))
+        return cur.rowcount > 0
+
+
+def list_waitlist() -> list[dict[str, Any]]:
+    with connect() as c:
+        return [dict(r) for r in c.execute("SELECT email, created_at FROM waitlist ORDER BY created_at").fetchall()]
+
+
+def waitlist_count() -> int:
+    with connect() as c:
+        return int(c.execute("SELECT COUNT(*) AS n FROM waitlist").fetchone()["n"])
 
 
 def list_users(limit: int = 50) -> list[dict[str, Any]]:
