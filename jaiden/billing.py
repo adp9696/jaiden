@@ -23,16 +23,22 @@ def _client():
     return stripe.StripeClient(config.STRIPE_SECRET_KEY)
 
 
-def _plan_for_price(price_id: str | None) -> str | None:
-    return next((k for k, v in config.STRIPE_PRICES.items() if v and v == price_id), None)
+def _plan_for_price(price_id: str | None) -> tuple[str, str] | None:
+    """(plan, interval) for one of our Stripe price ids."""
+    key = next((k for k, v in config.STRIPE_PRICES.items() if v and v == price_id), None)
+    if key is None:
+        return None
+    return (key[:-5], "year") if key.endswith("_year") else (key, "month")
 
 
-def checkout_url(user: dict[str, Any], plan: str) -> str:
+def checkout_url(user: dict[str, Any], plan: str, interval: str = "month") -> str:
     if plan not in PAID:
         raise HTTPException(400, "Unknown plan.")
-    price = config.STRIPE_PRICES.get(plan)
+    if interval not in ("month", "year"):
+        raise HTTPException(400, "Unknown billing interval.")
+    price = config.price_for(plan, interval)
     if not price:
-        raise HTTPException(503, f"Billing isn't set up yet (STRIPE_PRICE_{plan.upper()} is missing).")
+        raise HTTPException(503, f"Billing isn't set up yet (the {interval}ly price for {plan} is missing).")
     if user.get("stripe_subscription_id") and user.get("subscription_status") in ACTIVE_STATUSES | {"past_due"}:
         return portal_url(user)  # already subscribed: change plans in the portal, never a second subscription
     params: dict[str, Any] = {
@@ -42,7 +48,7 @@ def checkout_url(user: dict[str, Any], plan: str) -> str:
         "success_url": f"{config.APP_URL}/app?billing=success",
         "cancel_url": f"{config.APP_URL}/app?billing=cancel",
         "allow_promotion_codes": True,
-        "subscription_data": {"metadata": {"user_id": user["id"], "plan": plan}},
+        "subscription_data": {"metadata": {"user_id": user["id"], "plan": plan, "interval": interval}},
     }
     if config.TRIAL_DAYS and not user.get("had_trial"):
         params["subscription_data"]["trial_period_days"] = config.TRIAL_DAYS
@@ -115,7 +121,10 @@ def _apply_subscription(sub: dict[str, Any], deleted: bool) -> dict[str, Any]:
         return {"status": "unmatched"}
     items = (sub.get("items") or {}).get("data") or [{}]
     item = items[0]
-    plan = _plan_for_price((item.get("price") or {}).get("id")) or (sub.get("metadata") or {}).get("plan") or user["plan"]
+    known = _plan_for_price((item.get("price") or {}).get("id"))
+    plan = known[0] if known else (sub.get("metadata") or {}).get("plan") or user["plan"]
+    interval = known[1] if known else ((item.get("price") or {}).get("recurring") or {}).get("interval") \
+        or (sub.get("metadata") or {}).get("interval") or "month"
     # Newer Stripe API versions put the billing period on the subscription item, older ones on the subscription.
     start = sub.get("current_period_start") or item.get("current_period_start")
     end = sub.get("current_period_end") or item.get("current_period_end")
@@ -126,6 +135,7 @@ def _apply_subscription(sub: dict[str, Any], deleted: bool) -> dict[str, Any]:
         "subscription_status": status,
         "plan": "free" if deleted or status in ("canceled", "incomplete_expired") else plan,
         "current_period_start": _ts(start), "current_period_end": _ts(end),
+        "billing_interval": interval,
     }
     if sub.get("trial_end") or status == "trialing":
         changes["had_trial"] = 1

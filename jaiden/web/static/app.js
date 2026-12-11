@@ -99,7 +99,6 @@ async function loadHistory() {
 }
 async function openChat(id) {
   chatId = id;
-  updateDeep();
   show("chat");
   const msgs = await api(`/api/chats/${id}/messages`);
   $("#messages").innerHTML = "";
@@ -108,7 +107,6 @@ async function openChat(id) {
 }
 function newChat() {
   chatId = null;
-  updateDeep();
   $("#messages").innerHTML = "";
   $("#messages").append(welcomeEl);
   show("chat");
@@ -326,7 +324,7 @@ async function send(text) {
   };
 
   try {
-    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, chat_id: chatId, deep: !chatId && !!$("#deep")?.checked }) });
+    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, chat_id: chatId }) });
     if (res.status === 401 && me?.mode === "saas") { location.href = "/login"; return; }
     if (res.status === 402) {
       const data = await res.json().catch(() => ({}));
@@ -348,7 +346,7 @@ async function send(text) {
         const line = buf.slice(0, i); buf = buf.slice(i + 2);
         if (!line.startsWith("data: ")) continue;
         const ev = JSON.parse(line.slice(6));
-        if (ev.type === "chat") { const isNew = chatId !== ev.chat_id; chatId = ev.chat_id; updateDeep(); if (isNew) loadHistory(); }
+        if (ev.type === "chat") { const isNew = chatId !== ev.chat_id; chatId = ev.chat_id; if (isNew) loadHistory(); }
         else if (ev.type === "message_start") { parts.set(ev.id, ""); }
         else if (ev.type === "done") { finished = true; }
         else if (ev.type === "delta") { parts.set(ev.id, (parts.get(ev.id) || "") + ev.text); render(); }
@@ -509,7 +507,7 @@ $("#profileForm").addEventListener("submit", async (e) => {
 });
 
 /* ---------------- account, usage and billing (hosted version) ---------------- */
-const PLAN_ORDER = ["free", "pro", "sharp"];
+const PLAN_ORDER = ["free", "pro"];
 function renderAccount() {
   const box = $("#account");
   if (!me || me.mode !== "saas" || !me.user) { box.hidden = true; return; }
@@ -527,28 +525,14 @@ function renderAccount() {
   $("#meter").setAttribute("aria-valuemax", String(u.limit));
   const reset = u.resets_at ? ` · resets ${new Date(u.resets_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
   $("#meterText").textContent = `${u.used} of ${u.limit} questions this ${u.period}${reset}`;
-  const top = u.plan === "sharp";
+  const top = u.plan === "pro";
   $("#upgradeBtn").hidden = top || !me.billing;
   $("#upgradeBtn").textContent = u.plan === "free" ? (u.had_trial ? "Upgrade" : "Try Pro free for 7 days") : "Upgrade to Sharp";
   $("#billingBtn").hidden = u.plan === "free" && !u.status;
   $("#adminLink").hidden = !me.user.is_admin;
-  updateDeep();
-}
-// Sharp only: new chats can run on the strongest model, using one of the monthly deep dives.
-function updateDeep() {
-  const u = me?.usage, w = $("#deepWrap");
-  if (!w) return;
-  const on = !!u && u.deep_limit > 0 && !chatId;
-  w.hidden = !on;
-  if (on) { $("#deepLeft").textContent = `(${u.deep_remaining} left)`; $("#deep").disabled = u.deep_remaining <= 0; if (u.deep_remaining <= 0) $("#deep").checked = false; }
-}
-async function loadMe() {
-  try { me = await api("/api/me"); } catch { me = me || { mode: "local" }; }
-  renderAccount();
-  return me;
 }
 function limitCard(message, plan) {
-  const can = me?.billing && plan !== "sharp" && plan !== "service" && plan !== "deep";
+  const can = me?.billing && plan !== "pro" && plan !== "service";
   return `<div class="limit-card"><p>${esc(message)}</p>${can ? `<div class="row">
     <button type="button" class="primary-btn" data-plans>See plans</button></div>` : ""}</div>`;
 }
@@ -556,25 +540,31 @@ function openPlans() {
   const plans = me?.plans || [], cur = me?.usage?.plan || "free";
   const trial = !me?.usage?.had_trial;
   $("#plansSub").textContent = trial ? "Paid plans start with a 7-day free trial. Cancel anytime." : "Cancel anytime from Manage billing.";
-  $("#pdPlans").innerHTML = plans.filter((p) => p.price).map((p) => `
-    <div class="pd-plan${p.key === "pro" ? " pop" : ""}">
+  $("#pdPlans").innerHTML = plans.filter((p) => p.price).map((p) => {
+    const save = p.annual_price ? Math.round((1 - p.annual_price / (p.price * 12)) * 100) : 0;
+    const label = trial && cur === "free" ? "Start 7-day trial" : "Subscribe";
+    return `
+    <div class="pd-plan pop">
       <h3>${esc(p.name)}</h3>
       <div class="price">$${p.price}<small> / month</small></div>
       <p>${p.questions} questions a ${esc(p.period)}. ${esc(p.blurb)}.</p>
       ${p.key === cur ? `<div class="current">Your current plan</div>`
-        : `<button type="button" class="primary" data-checkout="${esc(p.key)}">${trial && cur === "free" ? "Start 7-day trial" : `Switch to ${esc(p.name)}`}</button>`}
-    </div>`).join("");
+        : `<button type="button" class="primary" data-checkout="${esc(p.key)}" data-interval="month">${label}: $${p.price}/month</button>
+           ${p.annual_price ? `<button type="button" class="ghost" data-checkout="${esc(p.key)}" data-interval="year">${label}: $${p.annual_price}/year (save ${save}%)</button>` : ""}`}
+    </div>`;
+  }).join("");
+  $("#pdPlans").style.gridTemplateColumns = "1fr";
   $("#plansDialog").showModal();
 }
-async function checkout(plan, btn) {
+async function checkout(plan, btn, interval = "month") {
   if (btn) btn.disabled = true;
-  try { const { url } = await api("/api/billing/checkout", { method: "POST", body: JSON.stringify({ plan }) }); location.href = url; }
+  try { const { url } = await api("/api/billing/checkout", { method: "POST", body: JSON.stringify({ plan, interval }) }); location.href = url; }
   catch (e) { toast(e.message); if (btn) btn.disabled = false; }
 }
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-plans]")) openPlans();
   const c = e.target.closest("[data-checkout]");
-  if (c) checkout(c.dataset.checkout, c);
+  if (c) checkout(c.dataset.checkout, c, c.dataset.interval || "month");
 });
 $("#upgradeBtn").addEventListener("click", () => {
   const u = me?.usage;

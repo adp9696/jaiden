@@ -37,7 +37,13 @@ DAILY_QUESTION_LIMIT = int(os.getenv("JAIDEN_DAILY_QUESTION_LIMIT", "0"))
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
 STRIPE_PORTAL_CONFIG = os.getenv("STRIPE_PORTAL_CONFIG", "").strip()
-STRIPE_PRICES = {"pro": os.getenv("STRIPE_PRICE_PRO", "").strip(), "sharp": os.getenv("STRIPE_PRICE_SHARP", "").strip()}
+STRIPE_PRICES = {"pro": os.getenv("STRIPE_PRICE_PRO", "").strip(),
+                 "pro_year": os.getenv("STRIPE_PRICE_PRO_YEAR", "").strip()}
+
+
+def price_for(plan: str, interval: str = "month") -> str:
+    """Stripe price id for a plan and billing interval ("month" or "year")."""
+    return STRIPE_PRICES.get(plan if interval != "year" else f"{plan}_year", "")
 TRIAL_DAYS = int(os.getenv("JAIDEN_TRIAL_DAYS", "7"))
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
 EMAIL_FROM = os.getenv("JAIDEN_EMAIL_FROM", "Jaiden <onboarding@resend.dev>")

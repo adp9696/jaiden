@@ -41,7 +41,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const form = $("#form");
-  let mode = "login", token = "", plan = "";
+  let mode = "login", token = "", plan = "", interval = "month";
   const MODES = {
     login: { title: "Welcome back", sub: "Log in to your research desk.", submit: "Log in",
              alt: `New to Jaiden? <button type="button" data-go="signup">Create an account</button>` },
@@ -79,7 +79,7 @@
   }
   async function afterLogin() {
     if (plan) {
-      try { const { url } = await post("/api/billing/checkout", { plan }); location.href = url; return; }
+      try { const { url } = await post("/api/billing/checkout", { plan, interval }); location.href = url; return; }
       catch (e) { /* billing not ready: land in the app, which shows the plan options */ }
     }
     location.href = "/app";
@@ -87,7 +87,7 @@
 
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
-    if (go) { history.replaceState(null, "", `#${go.dataset.go}${plan ? `&plan=${plan}` : ""}`); setMode(go.dataset.go); }
+    if (go) { history.replaceState(null, "", `#${go.dataset.go}${plan ? `&plan=${plan}&interval=${interval}` : ""}`); setMode(go.dataset.go); }
   });
   $("#forgotLink").addEventListener("click", () => setMode("forgot"));
 
@@ -108,7 +108,8 @@
   });
 
   const hash = new URLSearchParams(location.hash.slice(1));
-  plan = ["pro", "sharp"].includes(hash.get("plan")) ? hash.get("plan") : "";
+  plan = ["pro"].includes(hash.get("plan")) ? hash.get("plan") : "";
+  interval = hash.get("interval") === "year" ? "year" : "month";
   if (hash.has("reset")) { token = hash.get("reset"); setMode("reset"); }
   else setMode(hash.has("signup") ? "signup" : "login");
   (mode === "reset" ? form.password : form.email).focus();

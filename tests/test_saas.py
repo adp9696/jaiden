@@ -177,7 +177,7 @@ def test_logged_out_requests_are_rejected():
         assert c.get(path).status_code == 401, path
     assert c.get("/app", follow_redirects=False).headers["location"] == "/login"
     assert c.get("/").status_code == 200 and b"Simple pricing" in c.get("/").content
-    assert c.get("/api/plans").json()[1]["price"] == 29
+    assert c.get("/api/plans").json()[1]["price"] == 59
 
 
 def test_direct_tools_are_limited_for_customers():
@@ -215,42 +215,16 @@ def test_agent_follows_plan(fake_turns):
     c = signup()
     set_plan("a@example.com", "pro")
     ask(c)
+    set_plan("a@example.com", "pro", status="past_due")  # unpaid: treated as Free
+    assert c.get("/api/me").json()["usage"]["plan"] == "free"
+    assert [x["agent"] for x in fake_turns] == ["sonnet"]
+
+
+def test_retired_sharp_plan_acts_as_pro():
+    c = signup()
     set_plan("a@example.com", "sharp")
-    ask(c)
-    set_plan("a@example.com", "sharp", status="past_due")  # unpaid: treated as Free
     me = c.get("/api/me").json()["usage"]
-    assert me["plan"] == "free"
-    assert [x["agent"] for x in fake_turns] == ["sonnet", "sonnet"]  # Sharp is Sonnet unless a deep dive is asked for
-
-
-def test_sharp_deep_dive_uses_opus_and_is_limited(fake_turns):
-    c = signup()
-    set_plan("a@example.com", "sharp")
-    r = c.post("/api/chat", json={"message": "deep one", "deep": True})
-    assert r.status_code == 200 and fake_turns[-1]["agent"] == "opus"
-    use = c.get("/api/me").json()["usage"]
-    assert use["deep_limit"] == 20 and use["deep_used"] == 1 and use["deep_remaining"] == 19
-    # the deep flag only applies to new chats: a follow-up keeps the chat's agent
-    chat_id = c.get("/api/chats").json()[0]["chat_id"]
-    assert c.post("/api/chat", json={"message": "more", "chat_id": chat_id}).status_code == 200
-    assert fake_turns[-1]["agent"] == "opus"
-    # spend the allowance: further deep dives are refused, standard chats still work
-    u = db.get_user_by_email("a@example.com")
-    with db.connect() as conn:
-        for _ in range(18):
-            conn.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
-                         (u["id"], "x", datetime.now(timezone.utc).isoformat(timespec="seconds"), "sharp", "opus"))
-    r = c.post("/api/chat", json={"message": "another", "deep": True})
-    assert r.status_code == 402 and r.json()["plan"] == "deep"
-    assert c.post("/api/chat", json={"message": "standard"}).status_code == 200
-    assert fake_turns[-1]["agent"] == "sonnet"
-
-
-def test_pro_cannot_deep_dive(fake_turns):
-    c = signup()
-    set_plan("a@example.com", "pro")
-    assert c.post("/api/chat", json={"message": "x", "deep": True}).status_code == 200
-    assert fake_turns[-1]["agent"] == "sonnet"
+    assert me["plan"] == "pro" and me["limit"] == 120
 
 
 def test_trial_is_capped_at_25_questions(fake_turns):
@@ -265,7 +239,7 @@ def test_trial_is_capped_at_25_questions(fake_turns):
     r = ask(c)
     assert r.status_code == 402 and "trial" in r.json()["detail"]
     set_plan("a@example.com", "pro", status="active")  # converted: the full allowance applies
-    assert c.get("/api/me").json()["usage"]["limit"] == 90 and ask(c).status_code == 200
+    assert c.get("/api/me").json()["usage"]["limit"] == 120 and ask(c).status_code == 200
 
 
 def test_disposable_email_is_rejected():
@@ -292,13 +266,11 @@ def test_question_cost_is_recorded_and_reported(monkeypatch):
     assert rep["sonnet"] == {"questions": 1, "measured": 1, "cents": 21}
 
 
-def test_opus_chat_cannot_continue_after_downgrade(fake_turns):
+def test_old_opus_chat_cannot_continue_on_pro(fake_turns):
     c = signup()
-    set_plan("a@example.com", "sharp")
-    c.post("/api/chat", json={"message": "deep", "deep": True})
-    chat_id = c.get("/api/chats").json()[0]["chat_id"]
     set_plan("a@example.com", "pro")
-    assert ask(c, "more", chat_id).status_code == 409
+    db.create_chat("old1", db.get_user_by_email("a@example.com")["id"], "legacy", agent="opus")
+    assert ask(c, "more", "old1").status_code == 409
     assert ask(c, "new chat").status_code == 200
 
 
@@ -307,11 +279,11 @@ def test_paid_cap_uses_billing_period(fake_turns):
     set_plan("a@example.com", "pro")
     u = db.get_user_by_email("a@example.com")
     with db.connect() as conn:
-        for _ in range(90):
+        for _ in range(120):
             conn.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
                          (u["id"], "c", datetime.now(timezone.utc).isoformat(timespec="seconds"), "pro", "sonnet"))
     r = ask(c)
-    assert r.status_code == 402 and "Sharp" in r.json()["detail"]
+    assert r.status_code == 402 and "next billing period" in r.json()["detail"]
     # a new billing period starts the count again
     now = datetime.now(timezone.utc)
     db.update_user(u["id"], current_period_start=(now + timedelta(seconds=1)).isoformat(timespec="seconds"),
@@ -372,7 +344,7 @@ def _sub_event(eid, etype, uid, status, price="price_pro", **extra):
 
 
 def test_webhook_subscription_lifecycle(monkeypatch):
-    monkeypatch.setattr(config, "STRIPE_PRICES", {"pro": "price_pro", "sharp": "price_sharp"})
+    monkeypatch.setattr(config, "STRIPE_PRICES", {"pro": "price_pro", "pro_year": "price_pro_year"})
     c = signup()
     uid = db.get_user_by_email("a@example.com")["id"]
     w = TestClient(web.app)  # Stripe sends no Origin header
@@ -386,9 +358,9 @@ def test_webhook_subscription_lifecycle(monkeypatch):
     assert u["plan"] == "pro" and u["subscription_status"] == "trialing" and u["had_trial"]
     assert c.get("/api/me").json()["usage"]["limit"] == 25  # trial cap
 
-    _post_event(w, _sub_event("evt_2", "customer.subscription.updated", uid, "active", price="price_sharp"))
-    assert db.get_user(uid)["plan"] == "sharp"
-    assert plans.effective_plan(db.get_user(uid)).deep == 20
+    _post_event(w, _sub_event("evt_2", "customer.subscription.updated", uid, "active", price="price_pro_year"))
+    u = db.get_user(uid)
+    assert u["plan"] == "pro" and u["billing_interval"] == "year"
 
     _post_event(w, {"id": "evt_3", "type": "invoice.payment_failed", "data": {"object": {"customer": "cus_1"}}})
     assert plans.effective_plan(db.get_user(uid)).key == "free"
@@ -421,14 +393,15 @@ def test_checkout_gives_trial_once(monkeypatch):
     fake = type("C", (), {})()
     fake.v1 = type("V", (), {"checkout": type("K", (), {"sessions": FakeSessions()})()})()
     monkeypatch.setattr("jaiden.billing._client", lambda: fake)
-    monkeypatch.setattr(config, "STRIPE_PRICES", {"pro": "price_pro", "sharp": "price_sharp"})
+    monkeypatch.setattr(config, "STRIPE_PRICES", {"pro": "price_pro", "pro_year": "price_pro_year"})
     c = signup()
     assert c.post("/api/billing/checkout", json={"plan": "pro"}).json()["url"].startswith("https://checkout.stripe.test")
     assert seen[0]["subscription_data"]["trial_period_days"] == 7
     assert seen[0]["customer_email"] == "a@example.com" and seen[0]["line_items"][0]["price"] == "price_pro"
     db.update_user(db.get_user_by_email("a@example.com")["id"], had_trial=1)
-    c.post("/api/billing/checkout", json={"plan": "sharp"})
+    c.post("/api/billing/checkout", json={"plan": "pro", "interval": "year"})
     assert "trial_period_days" not in seen[1]["subscription_data"]
+    assert seen[1]["line_items"][0]["price"] == "price_pro_year" and seen[1]["subscription_data"]["metadata"]["interval"] == "year"
     assert c.post("/api/billing/checkout", json={"plan": "platinum"}).status_code == 400
 
 
@@ -482,3 +455,28 @@ def test_runner_sets_budget_and_reports_turn_cost(monkeypatch):
     assert any(e["type"] == "error" and "research allowance" in e["message"] for e in out)
     out = list(runner.run_turn("chat_b", "again", "u1", "sonnet"))
     assert {"type": "cost", "cents": 45} in out  # cumulative 75 minus the 30 already recorded
+
+
+def test_annual_subscriber_gets_a_fresh_allowance_every_30_days(fake_turns):
+    c = signup()
+    uid = db.get_user_by_email("a@example.com")["id"]
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=65)  # 3rd 30-day slice of a yearly period
+    db.update_user(uid, plan="pro", subscription_status="active", billing_interval="year",
+                   current_period_start=start.isoformat(timespec="seconds"),
+                   current_period_end=(start + timedelta(days=365)).isoformat(timespec="seconds"))
+    with db.connect() as conn:
+        for days_ago in (70, 62):  # one from an earlier slice, one inside this slice
+            conn.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
+                         (uid, "c", (now - timedelta(days=days_ago)).isoformat(timespec="seconds"), "pro", "sonnet"))
+    u = plans.usage(db.get_user(uid), now)
+    assert u["limit"] == 120 and u["used"] == 0
+    assert datetime.fromisoformat(u["resets_at"]) <= now + timedelta(days=30)
+
+
+def test_yearly_subscribers_count_as_449_over_12_in_mrr(monkeypatch):
+    c = signup()
+    uid = db.get_user_by_email("a@example.com")["id"]
+    db.update_user(uid, is_admin=1, plan="pro", subscription_status="active", billing_interval="year")
+    mrr = c.get("/api/admin/summary").json()["mrr"]
+    assert abs(mrr - 449 / 12) < 0.01

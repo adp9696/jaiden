@@ -18,15 +18,15 @@ class Plan:
     period: str         # "week" (rolling 7 days) or "month" (the Stripe billing period)
     agent: str          # key into config.MODELS
     blurb: str
-    deep: int = 0       # Opus "deep dive" chats per period inside the question cap (0 = none)
+    annual_price: int = 0   # USD per year when billed yearly (0 = no yearly option)
 
 
 PLANS: dict[str, Plan] = {
     "free": Plan("free", "Free", 0, 3, "week", "sonnet", "Try Jaiden on a few questions a week"),
-    "pro": Plan("pro", "Pro", 29, 90, "month", "sonnet", "Daily research for regular bettors"),
-    "sharp": Plan("sharp", "Sharp", 79, 180, "month", "sonnet", "More questions plus 20 deep dives on our strongest model", 20),
+    "pro": Plan("pro", "Pro", 59, 120, "month", "sonnet", "Everything Jaiden does, for serious bettors", 449),
 }
-PAID = ("pro", "sharp")
+PAID = ("pro",)
+RETIRED = {"sharp": "pro"}  # plans we no longer sell; existing subscribers are treated as Pro
 ACTIVE_STATUSES = {"active", "trialing"}
 
 
@@ -38,7 +38,7 @@ class LimitReached(Exception):
 
 def effective_plan(user: dict[str, Any]) -> Plan:
     """A paid plan only counts while Stripe says the subscription is active or trialing."""
-    key = user.get("plan") or "free"
+    key = RETIRED.get(user.get("plan") or "free", user.get("plan") or "free")
     if key in PAID and user.get("subscription_status") not in ACTIVE_STATUSES:
         key = "free"
     return PLANS.get(key, PLANS["free"])
@@ -58,6 +58,9 @@ def period_window(user: dict[str, Any], plan: Plan, now: datetime | None = None)
     if plan.period == "month":
         start, end = _parse(user.get("current_period_start")), _parse(user.get("current_period_end"))
         if start and end and start <= now < end:
+            if end - start > timedelta(days=40):  # yearly subscribers still get a fresh allowance every 30 days
+                k = int((now - start) / timedelta(days=30))
+                return start + timedelta(days=30 * k), min(end, start + timedelta(days=30 * (k + 1)))
             return start, end
         return now - timedelta(days=30), now + timedelta(days=1)  # webhook hasn't filled the period in yet
     return now - timedelta(days=7), now
@@ -71,10 +74,8 @@ def usage(user: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
     limit = plan.questions
     if plan.key in PAID and user.get("subscription_status") == "trialing":
         limit = min(limit, config.TRIAL_QUESTIONS)  # trials are capped so a cancelled trial can't cost a full month
-    deep_used = db.count_questions(user["id"], since, agent="opus") if plan.deep else 0
     return {
         "plan": plan.key, "plan_name": plan.name, "price": plan.price, "model": plan.agent,
-        "deep_limit": plan.deep, "deep_used": deep_used, "deep_remaining": max(0, plan.deep - deep_used),
         "limit": limit, "used": used, "remaining": max(0, limit - used),
         "period": plan.period, "resets_at": None if plan.period == "week" else end.isoformat(timespec="seconds"),
         "status": user.get("subscription_status"), "had_trial": bool(user.get("had_trial")),
@@ -95,30 +96,12 @@ def check_can_ask(user: dict[str, Any], now: datetime | None = None) -> Plan:
         if user.get("subscription_status") == "trialing" and plan.key in PAID:
             raise LimitReached(f"You've used your {u['limit']} trial questions. Keep going: your {plan.name} plan "
                                f"unlocks all {plan.questions} questions a month when the trial ends.", plan.key)
-        nxt = f"Upgrade to Pro for {PLANS['pro'].questions} a month." if plan.key == "free" else (
-            f"Upgrade to Sharp for {PLANS['sharp'].questions} a month plus deep dives on our strongest model." if plan.key == "pro" else
-            "Your questions reset at the start of your next billing period.")
+        nxt = (f"Upgrade to Pro for {PLANS['pro'].questions} a month." if plan.key == "free"
+               else "Your questions reset at the start of your next billing period.")
         raise LimitReached(f"You've used all {plan.questions} questions on the {plan.name} plan {when}. {nxt}", plan.key)
     return PLANS[u["plan"]]
 
 
-def choose_agent(user: dict[str, Any], plan: Plan, deep: bool, chat_agent: str | None,
-                 now: datetime | None = None) -> str:
-    """Which model answers: a chat keeps the agent it started with; Sharp users pick Opus for new "deep dive" chats."""
-    if chat_agent:
-        agent = chat_agent
-    else:
-        agent = "opus" if (deep and plan.deep) else plan.agent
-    if agent == "opus" and plan.agent != "opus":
-        u = usage(user, now)
-        if not plan.deep:
-            return agent  # the caller rejects an Opus chat on a plan without it
-        if u["deep_remaining"] <= 0:
-            raise LimitReached(f"You've used all {plan.deep} deep dives this billing period. Start a new chat for a "
-                               "standard answer on our fast model.", "deep")
-    return agent
-
-
 def public_plans() -> list[dict[str, Any]]:
     return [{"key": p.key, "name": p.name, "price": p.price, "questions": p.questions, "period": p.period,
-             "model": config.MODELS[p.agent], "blurb": p.blurb, "deep": p.deep} for p in PLANS.values()]
+             "model": config.MODELS[p.agent], "blurb": p.blurb, "annual_price": p.annual_price} for p in PLANS.values()]

@@ -181,6 +181,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chats ADD COLUMN agent TEXT")
     if "cost_cents" not in cols:
         conn.execute("ALTER TABLE chats ADD COLUMN cost_cents INTEGER")
+    ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+    if "billing_interval" not in ucols:
+        conn.execute("ALTER TABLE users ADD COLUMN billing_interval TEXT")
     if "cost_cents" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage)")}:
         conn.execute("ALTER TABLE usage ADD COLUMN cost_cents INTEGER")
 
@@ -564,7 +567,7 @@ def get_user_by_customer(customer_id: str) -> dict[str, Any] | None:
 
 
 USER_FIELDS = ("password_hash", "plan", "stripe_customer_id", "stripe_subscription_id", "subscription_status",
-               "current_period_start", "current_period_end", "had_trial", "is_admin")
+               "current_period_start", "current_period_end", "had_trial", "is_admin", "billing_interval")
 
 
 def update_user(user_id: str, **changes: Any) -> dict[str, Any] | None:
@@ -709,6 +712,14 @@ def subscription_counts() -> dict[tuple[str, str], int]:
     with connect() as c:
         return {(r["plan"], r["subscription_status"] or ""): r["n"] for r in c.execute(
             "SELECT plan, subscription_status, COUNT(*) n FROM users GROUP BY plan, subscription_status").fetchall()}
+
+
+def yearly_paying() -> dict[str, int]:
+    """plan -> number of actively paying (not trialing) users on a yearly price."""
+    with connect() as c:
+        return {r["plan"]: r["n"] for r in c.execute(
+            "SELECT plan, COUNT(*) n FROM users WHERE billing_interval='year' AND subscription_status='active' "
+            "GROUP BY plan").fetchall()}
 
 
 BACKUP_MIN_FREE_MB = 50

@@ -103,7 +103,6 @@ def _own_chat(chat_id: str, user: dict[str, Any]) -> dict[str, Any]:
 class ChatIn(BaseModel):
     message: str
     chat_id: str | None = None
-    deep: bool = False
 
 
 class BetIn(BaseModel):
@@ -148,6 +147,7 @@ class ResetIn(BaseModel):
 
 class CheckoutIn(BaseModel):
     plan: str
+    interval: str = "month"
 
 
 # ------------------------------------------------------------------ pages
@@ -246,7 +246,7 @@ def _saas_only() -> None:
 @app.post("/api/billing/checkout")
 def checkout(body: CheckoutIn, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
     _saas_only()
-    return {"url": billing.checkout_url(user, body.plan)}
+    return {"url": billing.checkout_url(user, body.plan, body.interval)}
 
 
 @app.post("/api/billing/portal")
@@ -309,12 +309,9 @@ def chat(body: ChatIn, user: dict[str, Any] = Depends(current_user)) -> Response
         except plans.LimitReached as e:
             return JSONResponse({"detail": str(e), "limit": True, "plan": e.plan}, status_code=402)
         plan_key = plan.key
-        try:
-            agent_key = plans.choose_agent(user, plan, body.deep, (existing or {}).get("agent"))
-        except plans.LimitReached as e:
-            return JSONResponse({"detail": str(e), "limit": True, "plan": e.plan}, status_code=402)
-        if agent_key == "opus" and plan.deep == 0 and plan.agent != "opus":
-            raise HTTPException(409, "This chat was started on the Sharp plan. Start a new chat to keep going.")
+        agent_key = (existing or {}).get("agent") or plan.agent  # a chat keeps the model it started on
+        if agent_key == "opus" and plan.agent != "opus":
+            raise HTTPException(409, "This chat started on a retired plan. Start a new chat to keep going.")
     if not _claim_turn(user["id"]):
         raise HTTPException(429, "Jaiden is still working on your last question.")
 
@@ -453,7 +450,9 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
                        "spend": round(r["cents"] / 100, 2)}
         # real average where we have one, otherwise the configured estimate
         spend[a] = round(n * (avg if avg is not None else config.EST_COST_PER_QUESTION.get(a, 0.35)), 2)
-    mrr = sum(plans.PLANS[p].price * n for p, n in paying.items())
+    yearly = db.yearly_paying()
+    mrr = round(sum(plans.PLANS[p].price * n for p, n in paying.items())
+                + sum((plans.PLANS[p].annual_price / 12 - plans.PLANS[p].price) * n for p, n in yearly.items()), 2)
     fees = round(mrr * 0.029 + 0.30 * sum(paying.values()), 2)
     users = []
     for u in db.list_users(50):

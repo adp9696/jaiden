@@ -6,7 +6,7 @@ Jaiden is an AI research analyst for **NFL, NBA, MLB and NHL** betting. It runs 
 It runs two ways:
 
 - **On your own computer** (the default): one user, no sign-in. See [Setup](#setup).
-- **As a paid service** (`JAIDEN_MODE=saas`): sign-up and login, Free / Pro / Sharp plans with Stripe billing,
+- **As a paid service** (`JAIDEN_MODE=saas`): sign-up and login, Free and Pro plans with Stripe billing,
   per-plan question limits and an admin page. See [Going live](#going-live-the-paid-version).
 
 What Jaiden does that a general chatbot can't:
@@ -80,8 +80,7 @@ The hosted version adds accounts, plans and billing on top of the same app.
 | Plan | Price | Questions | Model |
 |---|---|---|---|
 | Free | $0 | 3 per rolling week | Claude Sonnet 5.5 |
-| Pro | $29/month | 90 per billing month | Claude Sonnet 5.5 |
-| Sharp | $79/month | 180 per billing month, including 20 "deep dive" chats | Sonnet 5.5; deep dives run on Claude Opus 5.5 |
+| Pro | $59/month or $449/year | 120 per billing month | Claude Sonnet 5.5 |
 
 Paid plans start with a 7-day trial (card collected up front, one trial per customer). One question is one
 message to Jaiden. The trial is capped at 25 questions (`JAIDEN_TRIAL_QUESTIONS`). Plan prices and limits live in `jaiden/plans.py`; the real prices live in Stripe.
@@ -120,7 +119,7 @@ message to Jaiden. The trial is capped at 25 questions (`JAIDEN_TRIAL_QUESTIONS`
    ```bash
    python scripts/stripe_setup.py --app-url https://jaiden.onrender.com
    ```
-   It creates the Pro and Sharp products and prices, a customer portal and the webhook, then prints `STRIPE_PRICE_PRO`, `STRIPE_PRICE_SHARP`, `STRIPE_PORTAL_CONFIG` and `STRIPE_WEBHOOK_SECRET`. Add those and `STRIPE_SECRET_KEY` to Render's environment.
+   It creates the Pro product with its monthly and yearly prices, a customer portal and the webhook, then prints `STRIPE_PRICE_PRO`, `STRIPE_PRICE_PRO_YEAR`, `STRIPE_PORTAL_CONFIG` and `STRIPE_WEBHOOK_SECRET`. Add those and `STRIPE_SECRET_KEY` to Render's environment.
 6. **Test it end to end.** Open your Render URL, sign up with your admin email, click **Try Pro free for 7 days** and pay with Stripe's test card `4242 4242 4242 4242` (any future date, any CVC). You should land back in the app on the Pro trial, and `/admin` should show the user. Try **Manage billing** to switch plans or cancel.
 7. **Go live** only after the checks above: repeat step 5 with your live Stripe key (`sk_live_...`) and replace the Stripe variables in Render.
 

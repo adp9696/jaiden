@@ -45,17 +45,20 @@ def main() -> None:
             "metadata": {"jaiden_plan": key},
         })
         products[key] = product.id
-        cents = plan.price * 100
-        found = [p for p in client.v1.prices.list(params={"product": product.id, "active": True, "limit": 20}).data
-                 if p.unit_amount == cents and p.recurring and p.recurring.interval == "month"]
-        price = found[0] if found else client.v1.prices.create(params={
-            "product": product.id, "currency": "usd", "unit_amount": cents, "recurring": {"interval": "month"},
-            "metadata": {"jaiden_plan": key},
-        })
-        prices[key] = price.id
-        print(f"{plan.name}: product {product.id}, price {price.id} (${plan.price}/month)")
+        listed = client.v1.prices.list(params={"product": product.id, "active": True, "limit": 20}).data
+        for pkey, interval, dollars in ((key, "month", plan.price), (f"{key}_year", "year", plan.annual_price)):
+            if not dollars:
+                continue
+            cents = dollars * 100
+            found = [p for p in listed if p.unit_amount == cents and p.recurring and p.recurring.interval == interval]
+            price = found[0] if found else client.v1.prices.create(params={
+                "product": product.id, "currency": "usd", "unit_amount": cents, "recurring": {"interval": interval},
+                "metadata": {"jaiden_plan": key},
+            })
+            prices[pkey] = price.id
+            print(f"{plan.name}: product {product.id}, price {price.id} (${dollars}/{interval})")
 
-    # Customer portal: switch between Pro and Sharp, update the card, cancel at period end.
+    # Customer portal: switch between monthly and yearly, update the card, cancel at period end.
     portal = client.v1.billing_portal.configurations.create(params={
         "business_profile": {"headline": "Manage your Jaiden plan"},
         "default_return_url": f"{args.app_url}/app",
@@ -66,7 +69,8 @@ def main() -> None:
             "subscription_cancel": {"enabled": True, "mode": "at_period_end"},
             "subscription_update": {
                 "enabled": True, "default_allowed_updates": ["price"], "proration_behavior": "create_prorations",
-                "products": [{"product": products[k], "prices": [prices[k]]} for k in PAID],
+                "products": [{"product": products[k], "prices": [v for pk, v in prices.items() if pk == k or pk == f"{k}_year"]}
+                             for k in PAID],
             },
         },
     })
@@ -89,7 +93,7 @@ def main() -> None:
 
     print("\nPaste these into Render (Environment) or your .env:\n")
     print(f"STRIPE_PRICE_PRO={prices['pro']}")
-    print(f"STRIPE_PRICE_SHARP={prices['sharp']}")
+    print(f"STRIPE_PRICE_PRO_YEAR={prices['pro_year']}")
     print(f"STRIPE_PORTAL_CONFIG={portal.id}")
     if secret:
         print(f"STRIPE_WEBHOOK_SECRET={secret}")

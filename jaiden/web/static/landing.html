@@ -89,7 +89,8 @@
 
   <section class="block wrap" id="pricing">
     <h2>Simple pricing</h2>
-    <p class="sub">One good price found is often worth more than a month of Jaiden. Cancel anytime.</p>
+    <p class="sub">Research that shows its work, with live prices from 20 sportsbooks. Cancel anytime.</p>
+    <div class="billing-toggle" id="billingToggle" role="group" aria-label="Billing period"><button type="button" data-interval="month" aria-pressed="true">Monthly</button><button type="button" data-interval="year" aria-pressed="false">Yearly <span>save 37%</span></button></div>
     <div class="plans" id="plans"></div>
     <p class="trial-note">Paid plans start with a 7-day free trial. You won't be charged if you cancel before it ends.</p>
   </section>
@@ -101,7 +102,6 @@
       <details><summary>Which leagues does Jaiden cover?</summary><p>NFL, NBA, MLB and NHL: game lines (spreads, moneylines, puck and run lines, totals), player props, situational trends and matchup research for each.</p></details>
       <details><summary>What counts as a question?</summary><p>Each message you send to Jaiden is one question, no matter how much research it does to answer it. Your bet tracker and profile don't use questions.</p></details>
       <details><summary>Which sportsbooks does it check?</summary><p>DraftKings, FanDuel, BetMGM, Caesars, ESPN BET, BetRivers, Fanatics, Hard Rock Bet, Bally Bet, betPARX, Fliff, Circa and more, plus sharp offshore books such as Pinnacle used as a reference for the fair line.</p></details>
-      <details><summary>What's the difference between Pro and Sharp?</summary><p>Sharp gives you twice the questions and 20 "deep dives" a month: start a chat in deep-dive mode and it runs on our strongest model, which goes further on complicated questions like multi-game slates and props with many factors.</p></details>
       <details><summary>Can I cancel?</summary><p>Yes, anytime from Manage billing in the app. You keep your plan until the end of the period you've paid for.</p></details>
       <details><summary>Is sports betting legal where I live?</summary><p>It depends on your state. Jaiden doesn't take bets; it only does research. You're responsible for following the laws where you are, and you must be 21 or older to use Jaiden.</p></details>
     </div>
@@ -123,30 +123,42 @@
   const check = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
   const FALLBACK = [
     { key: "free", name: "Free", price: 0, questions: 3, period: "week", blurb: "Try Jaiden on a few questions a week" },
-    { key: "pro", name: "Pro", price: 29, questions: 90, period: "month", blurb: "Daily research for regular bettors" },
-    { key: "sharp", name: "Sharp", price: 79, questions: 180, period: "month", blurb: "More questions plus deep dives on our strongest model", deep: 20 },
+    { key: "pro", name: "Pro", price: 59, questions: 120, period: "month", annual_price: 449, blurb: "Everything Jaiden does, for serious bettors" },
   ];
   const extras = {
     free: ["Live odds and fair lines", "Bet tracker and CLV", "Standard model"],
-    pro: ["Everything in Free", "Plenty for a question or more every day", "Remembers your books and style"],
-    sharp: ["Everything in Pro", "20 deep dives a month on our strongest model", "Twice the questions"],
+    pro: ["Everything in Free", "Live odds across 20 sportsbooks, +EV scans and fair lines", "Props from real game logs, trends and matchups", "Remembers your books, bankroll and style"],
   };
+  let yearly = false;
   const render = (plans) => {
-    document.getElementById("plans").innerHTML = plans.map((p) => `
+    document.getElementById("plans").innerHTML = plans.map((p) => {
+      const y = yearly && p.annual_price;
+      const price = y ? `$${Math.round(p.annual_price / 12)}<small> / month, billed $${p.annual_price} a year</small>` : `$${p.price}<small>${p.price ? " / month" : ""}</small>`;
+      return `
       <div class="plan${p.key === "pro" ? " pop" : ""}">
         ${p.key === "pro" ? `<span class="badge">Most popular</span>` : ""}
         <h3>${p.name}</h3>
-        <div class="price">$${p.price}<small>${p.price ? " / month" : ""}</small></div>
+        <div class="price">${price}</div>
         <p class="blurb">${p.blurb}</p>
         <ul>
           <li>${check}<span><b>${p.questions} questions</b> a ${p.period}</span></li>
           ${(extras[p.key] || []).map((x) => `<li>${check}<span>${x}</span></li>`).join("")}
         </ul>
-        <a class="btn ${p.key === "pro" ? "solid" : "ghost"}" href="/login#signup${p.price ? `&plan=${p.key}` : ""}">${p.price ? "Start 7-day trial" : "Start free"}</a>
-      </div>`).join("");
+        <a class="btn ${p.key === "pro" ? "solid" : "ghost"}" href="/login#signup${p.price ? `&plan=${p.key}&interval=${y ? "year" : "month"}` : ""}">${p.price ? "Start 7-day trial" : "Start free"}</a>
+      </div>`;
+    }).join("");
   };
-  render(FALLBACK);
-  fetch("/api/plans").then((r) => r.ok ? r.json() : null).then((p) => p && p.length && render(p)).catch(() => {});
+  let current = FALLBACK;
+  const toggle = document.getElementById("billingToggle");
+  if (toggle) toggle.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-interval]");
+    if (!b) return;
+    yearly = b.dataset.interval === "year";
+    toggle.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    render(current);
+  });
+  render(current);
+  fetch("/api/plans").then((r) => r.ok ? r.json() : null).then((p) => { if (p && p.length) { current = p; render(p); } }).catch(() => {});
   // Already signed in? Point the header straight at the app.
   fetch("/api/me").then((r) => r.ok ? r.json() : null).then((me) => {
     if (!me || !me.user) return;
