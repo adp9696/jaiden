@@ -220,13 +220,82 @@ def test_agent_follows_plan(fake_turns):
     set_plan("a@example.com", "sharp", status="past_due")  # unpaid: treated as Free
     me = c.get("/api/me").json()["usage"]
     assert me["plan"] == "free"
-    assert [x["agent"] for x in fake_turns] == ["sonnet", "opus"]
+    assert [x["agent"] for x in fake_turns] == ["sonnet", "sonnet"]  # Sharp is Sonnet unless a deep dive is asked for
+
+
+def test_sharp_deep_dive_uses_opus_and_is_limited(fake_turns):
+    c = signup()
+    set_plan("a@example.com", "sharp")
+    r = c.post("/api/chat", json={"message": "deep one", "deep": True})
+    assert r.status_code == 200 and fake_turns[-1]["agent"] == "opus"
+    use = c.get("/api/me").json()["usage"]
+    assert use["deep_limit"] == 20 and use["deep_used"] == 1 and use["deep_remaining"] == 19
+    # the deep flag only applies to new chats: a follow-up keeps the chat's agent
+    chat_id = c.get("/api/chats").json()[0]["chat_id"]
+    assert c.post("/api/chat", json={"message": "more", "chat_id": chat_id}).status_code == 200
+    assert fake_turns[-1]["agent"] == "opus"
+    # spend the allowance: further deep dives are refused, standard chats still work
+    u = db.get_user_by_email("a@example.com")
+    with db.connect() as conn:
+        for _ in range(18):
+            conn.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
+                         (u["id"], "x", datetime.now(timezone.utc).isoformat(timespec="seconds"), "sharp", "opus"))
+    r = c.post("/api/chat", json={"message": "another", "deep": True})
+    assert r.status_code == 402 and r.json()["plan"] == "deep"
+    assert c.post("/api/chat", json={"message": "standard"}).status_code == 200
+    assert fake_turns[-1]["agent"] == "sonnet"
+
+
+def test_pro_cannot_deep_dive(fake_turns):
+    c = signup()
+    set_plan("a@example.com", "pro")
+    assert c.post("/api/chat", json={"message": "x", "deep": True}).status_code == 200
+    assert fake_turns[-1]["agent"] == "sonnet"
+
+
+def test_trial_is_capped_at_25_questions(fake_turns):
+    c = signup()
+    set_plan("a@example.com", "pro", status="trialing")
+    u = db.get_user_by_email("a@example.com")
+    assert c.get("/api/me").json()["usage"]["limit"] == 25
+    with db.connect() as conn:
+        for _ in range(25):
+            conn.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
+                         (u["id"], "c", datetime.now(timezone.utc).isoformat(timespec="seconds"), "pro", "sonnet"))
+    r = ask(c)
+    assert r.status_code == 402 and "trial" in r.json()["detail"]
+    set_plan("a@example.com", "pro", status="active")  # converted: the full allowance applies
+    assert c.get("/api/me").json()["usage"]["limit"] == 90 and ask(c).status_code == 200
+
+
+def test_disposable_email_is_rejected():
+    c = client()
+    r = c.post("/api/auth/signup", json={"email": "x@mailinator.com", "password": "correct horse 99", "age_ok": True})
+    assert r.status_code == 400
+
+
+def test_question_cost_is_recorded_and_reported(monkeypatch):
+    c = signup()
+    set_plan("a@example.com", "pro")
+
+    def run_turn(chat_id, text, user_id="default", agent_key=None):
+        chat_id = chat_id or "cc1"
+        db.create_chat(chat_id, user_id, text, agent=agent_key)
+        yield {"type": "chat", "chat_id": chat_id}
+        yield {"type": "message", "id": "m", "text": "ok"}
+        yield {"type": "cost", "cents": 21}
+        yield {"type": "done"}
+
+    monkeypatch.setattr(runner, "run_turn", run_turn)
+    ask(c)
+    rep = db.cost_report("2000-01-01T00:00:00")
+    assert rep["sonnet"] == {"questions": 1, "measured": 1, "cents": 21}
 
 
 def test_opus_chat_cannot_continue_after_downgrade(fake_turns):
     c = signup()
     set_plan("a@example.com", "sharp")
-    ask(c)
+    c.post("/api/chat", json={"message": "deep", "deep": True})
     chat_id = c.get("/api/chats").json()[0]["chat_id"]
     set_plan("a@example.com", "pro")
     assert ask(c, "more", chat_id).status_code == 409
@@ -238,7 +307,7 @@ def test_paid_cap_uses_billing_period(fake_turns):
     set_plan("a@example.com", "pro")
     u = db.get_user_by_email("a@example.com")
     with db.connect() as conn:
-        for _ in range(150):
+        for _ in range(90):
             conn.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
                          (u["id"], "c", datetime.now(timezone.utc).isoformat(timespec="seconds"), "pro", "sonnet"))
     r = ask(c)
@@ -315,11 +384,11 @@ def test_webhook_subscription_lifecycle(monkeypatch):
     _post_event(w, _sub_event("evt_1", "customer.subscription.created", uid, "trialing", trial_end=int(time.time()) + 7 * 86400))
     u = db.get_user(uid)
     assert u["plan"] == "pro" and u["subscription_status"] == "trialing" and u["had_trial"]
-    assert c.get("/api/me").json()["usage"]["limit"] == 150
+    assert c.get("/api/me").json()["usage"]["limit"] == 25  # trial cap
 
     _post_event(w, _sub_event("evt_2", "customer.subscription.updated", uid, "active", price="price_sharp"))
     assert db.get_user(uid)["plan"] == "sharp"
-    assert plans.effective_plan(db.get_user(uid)).agent == "opus"
+    assert plans.effective_plan(db.get_user(uid)).deep == 20
 
     _post_event(w, {"id": "evt_3", "type": "invoice.payment_failed", "data": {"object": {"customer": "cus_1"}}})
     assert plans.effective_plan(db.get_user(uid)).key == "free"
@@ -395,3 +464,21 @@ def test_local_mode_needs_no_login(monkeypatch):
     assert c.get("/api/me").json()["mode"] == "local"
     assert c.get("/api/chats").status_code == 200
     assert c.get("/").status_code == 200 and b'id="composer"' in c.get("/").content
+
+
+def test_runner_sets_budget_and_reports_turn_cost(monkeypatch):
+    from tests.test_runner import FakeClient, NS
+
+    ids = {"environment_id": "env_1", "agents": {"sonnet": {"id": "agent_s", "version": 2},
+                                                  "opus": {"id": "agent_o", "version": 5}}}
+    monkeypatch.setattr(config, "IDS_JSON", json.dumps(ids))
+    fake = FakeClient([NS(type="session.status_idle", stop_reason=NS(type="budget_reached"))])
+    totals = iter(["30", "75"])
+    fake.beta.sessions.retrieve = lambda sid: NS(usage=NS(list_cost=NS(amount=next(totals), currency="USD")))
+    monkeypatch.setattr(runner, "_client", lambda: fake)
+    out = list(runner.run_turn("chat_b", "hi", "u1", "sonnet"))
+    assert fake.created[0]["budget"] == {"type": "limit", "max_list_cost": {"amount": "400", "currency": "USD"}}
+    assert {"type": "cost", "cents": 30} in out
+    assert any(e["type"] == "error" and "research allowance" in e["message"] for e in out)
+    out = list(runner.run_turn("chat_b", "again", "u1", "sonnet"))
+    assert {"type": "cost", "cents": 45} in out  # cumulative 75 minus the 30 already recorded

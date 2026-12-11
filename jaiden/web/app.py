@@ -103,6 +103,7 @@ def _own_chat(chat_id: str, user: dict[str, Any]) -> dict[str, Any]:
 class ChatIn(BaseModel):
     message: str
     chat_id: str | None = None
+    deep: bool = False
 
 
 class BetIn(BaseModel):
@@ -307,8 +308,12 @@ def chat(body: ChatIn, user: dict[str, Any] = Depends(current_user)) -> Response
             plan = plans.check_can_ask(user)
         except plans.LimitReached as e:
             return JSONResponse({"detail": str(e), "limit": True, "plan": e.plan}, status_code=402)
-        plan_key, agent_key = plan.key, plan.agent
-        if existing and existing.get("agent") == "opus" and agent_key != "opus":
+        plan_key = plan.key
+        try:
+            agent_key = plans.choose_agent(user, plan, body.deep, (existing or {}).get("agent"))
+        except plans.LimitReached as e:
+            return JSONResponse({"detail": str(e), "limit": True, "plan": e.plan}, status_code=402)
+        if agent_key == "opus" and plan.deep == 0 and plan.agent != "opus":
             raise HTTPException(409, "This chat was started on the Sharp plan. Start a new chat to keep going.")
     if not _claim_turn(user["id"]):
         raise HTTPException(429, "Jaiden is still working on your last question.")
@@ -317,15 +322,19 @@ def chat(body: ChatIn, user: dict[str, Any] = Depends(current_user)) -> Response
 
     def work():
         # Runs to the end even if the browser goes away, so the answer is still saved to the chat.
-        current, counted = chat_id, False
+        current, counted, usage_id = chat_id, False, None
         try:
             for ev in runner.run_turn(chat_id, text, user["id"], agent_key):
                 if ev["type"] == "chat":
                     current = ev["chat_id"]
                 elif not counted and ev["type"] in ("message_start", "delta", "message", "tool_start", "thinking"):
                     # Count the question once the agent is actually working, so a failed start costs nothing.
-                    db.record_question(user["id"], current, plan_key, agent_key)
+                    usage_id = db.record_question(user["id"], current, plan_key, agent_key)
                     counted = True
+                elif ev["type"] == "cost":
+                    if usage_id is not None:
+                        db.set_question_cost(usage_id, ev["cents"])
+                    continue
                 events.put(ev)
         except Exception as e:  # pragma: no cover - logged and shown
             log.exception("chat turn failed")
@@ -435,7 +444,17 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     paying = {p: subs.get((p, "active"), 0) for p in plans.PAID}
     trialing = {p: subs.get((p, "trialing"), 0) for p in plans.PAID}
     by_agent_month = db.questions_by_agent(month)
-    spend = {a: round(n * config.EST_COST_PER_QUESTION.get(a, 0.35), 2) for a, n in by_agent_month.items()}
+    costs = db.cost_report(month)
+    spend, measured = {}, {}
+    for a, n in by_agent_month.items():
+        r = costs.get(a, {"measured": 0, "cents": 0})
+        avg = (r["cents"] / 100 / r["measured"]) if r["measured"] else None
+        measured[a] = {"questions": n, "measured": r["measured"], "avg_cost": None if avg is None else round(avg, 3),
+                       "spend": round(r["cents"] / 100, 2)}
+        # real average where we have one, otherwise the configured estimate
+        spend[a] = round(n * (avg if avg is not None else config.EST_COST_PER_QUESTION.get(a, 0.35)), 2)
+    mrr = sum(plans.PLANS[p].price * n for p, n in paying.items())
+    fees = round(mrr * 0.029 + 0.30 * sum(paying.values()), 2)
     users = []
     for u in db.list_users(50):
         full = db.get_user(u["id"]) or u
@@ -443,7 +462,9 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
         users.append({**u, "effective_plan": use["plan"], "used": use["used"], "limit": use["limit"]})
     return {
         "plans": db.plan_counts(), "paying": paying, "trialing": trialing,
-        "mrr": sum(plans.PLANS[p].price * n for p, n in paying.items()),
+        "mrr": mrr, "stripe_fees_month": fees,
+        "cost_measured": measured,
+        "margin_month": round(mrr - fees - sum(spend.values()), 2),
         "questions": {"today": db.count_questions(None, day), "month": db.count_questions(None, month),
                       "last_7_days": db.count_questions(None, (now - timedelta(days=7)).isoformat(timespec="seconds")),
                       "month_by_model": by_agent_month},

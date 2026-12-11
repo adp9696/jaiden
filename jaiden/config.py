@@ -25,6 +25,11 @@ LOCAL_AGENT = os.getenv("JAIDEN_LOCAL_AGENT", "opus")
 # Rough average cost of one research question, for the admin dashboard's spend estimate (USD).
 EST_COST_PER_QUESTION = {"sonnet": float(os.getenv("JAIDEN_COST_SONNET", "0.18")),
                          "opus": float(os.getenv("JAIDEN_COST_OPUS", "0.35"))}
+# Hard cap on what one chat (one agent session) may cost, in USD; the platform stops new work at the cap. 0 = off.
+SESSION_BUDGET = {"sonnet": float(os.getenv("JAIDEN_BUDGET_SONNET", "4")),
+                  "opus": float(os.getenv("JAIDEN_BUDGET_OPUS", "8"))}
+# Questions a free-trial user gets in the 7 days before the first charge.
+TRIAL_QUESTIONS = int(os.getenv("JAIDEN_TRIAL_QUESTIONS", "25"))
 # Spending kill switch: total questions allowed per UTC day across all users (0 = no limit).
 DAILY_QUESTION_LIMIT = int(os.getenv("JAIDEN_DAILY_QUESTION_LIMIT", "0"))
 

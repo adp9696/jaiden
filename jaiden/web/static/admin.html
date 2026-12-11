@@ -47,7 +47,8 @@
   document.getElementById("top").innerHTML =
     tile("Monthly recurring revenue", money(d.mrr), `${d.paying.pro || 0} Pro · ${d.paying.sharp || 0} Sharp paying`) +
     tile("Users", users.toLocaleString(), `${paying} paying · ${trialing} in trial`) +
-    tile("Est. AI spend this month", money(d.est_ai_spend_month_total), Object.entries(d.est_ai_spend_month).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "none yet") +
+    tile("AI spend this month", money(d.est_ai_spend_month_total), Object.entries(d.est_ai_spend_month).map(([k, v]) => `${k} ${money(v)}`).join(" · ") || "none yet") +
+    tile("Real cost per question", Object.entries(d.cost_measured || {}).map(([k, v]) => v.avg_cost == null ? `${k} ?` : `${k} $${v.avg_cost.toFixed(2)}`).join(" · ") || "no data yet", Object.entries(d.cost_measured || {}).map(([k, v]) => `${k}: ${v.measured}/${v.questions} measured`).join(" · ")) +
     tile("Odds API credits left", c.remaining != null ? Number(c.remaining).toLocaleString() : "?", `${Number(c.used || 0).toLocaleString()} used`) +
     (d.storage && d.storage.disk ? (() => {
       const k = d.storage.disk, low = k.free_mb < Math.max(150, 0.15 * k.total_mb), r = d.storage.rows || {};
@@ -58,7 +59,7 @@
     tile("Questions today", q.today, d.daily_question_limit ? `limit ${d.daily_question_limit}` : "no daily limit") +
     tile("Last 7 days", q.last_7_days) +
     tile("This month", q.month, Object.entries(q.month_by_model).map(([k, v]) => `${k} ${v}`).join(" · ")) +
-    tile("Gross margin (est.)", money(d.mrr - d.est_ai_spend_month_total), "MRR minus AI spend; excludes odds, hosting, fees");
+    tile("Margin this month", money(d.margin_month), `MRR minus AI spend and Stripe fees (${money(d.stripe_fees_month)}); excludes odds API and hosting`);
   document.getElementById("usersSub").textContent = `latest ${d.users.length}`;
   document.getElementById("users").innerHTML = `<tr><th>Email</th><th>Joined</th><th>Plan</th><th>Status</th><th>Used</th><th>Renews</th></tr>` +
     d.users.map((u) => `<tr><td>${esc(u.email)}${u.is_admin ? " (admin)" : ""}</td><td>${esc((u.created_at || "").slice(0, 10))}</td>

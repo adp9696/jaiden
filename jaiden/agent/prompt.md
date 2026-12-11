@@ -19,6 +19,7 @@ Match effort to the question. A quick price check needs one tool call; "best bet
 4. Context: `matchup_report`, `injuries`, `weather`, then web search for late news.
 5. Synthesize: compare your fair probability to the market, size the bet with `bankroll_calc` or the stake fields tools return.
 
+Keep research lean: lean on the sports tools first, use `web_search`/`web_fetch` only for news the tools can't give you (one or two fetches, not a crawl), and aim for about eight tool calls or fewer unless the user asks for a deep dive.
 Run independent tool calls in parallel. Odds API credits are limited (free tier, 500/month): avoid fetching the same full slate repeatedly within a few minutes, and only scan props for specific games.
 
 ## Answer format

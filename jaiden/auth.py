@@ -39,6 +39,13 @@ def normalize_email(email: str) -> str:
 
 
 # ------------------------------------------------------------------ rate limiting
+DISPOSABLE_DOMAINS = {
+    "mailinator.com", "guerrillamail.com", "guerrillamail.net", "10minutemail.com", "10minutemail.net", "tempmail.com",
+    "temp-mail.org", "trashmail.com", "yopmail.com", "sharklasers.com", "getnada.com", "dispostable.com", "maildrop.cc",
+    "throwawaymail.com", "fakeinbox.com", "mailnesia.com", "mintemail.com", "tempr.email", "moakt.com", "emailondeck.com",
+}
+
+
 class RateLimiter:
     """In-memory sliding window: at most `limit` hits per `window` seconds per key (one server process)."""
 
@@ -64,7 +71,7 @@ class RateLimiter:
 
 
 login_limiter = RateLimiter(10, 15 * 60)    # per IP and per email
-signup_limiter = RateLimiter(5, 60 * 60)    # per IP
+signup_limiter = RateLimiter(5, 24 * 60 * 60)   # per IP per day (free accounts cost real money to serve)
 reset_limiter = RateLimiter(5, 60 * 60)     # per IP and per email
 
 
@@ -142,6 +149,8 @@ def signup(request: Request, response: Response, email: str, password: str, age_
         raise HTTPException(400, "Enter a valid email address.")
     if not age_ok:
         raise HTTPException(400, "You must be 21 or older and accept the Terms to use Jaiden.")
+    if email.rsplit("@", 1)[-1] in DISPOSABLE_DOMAINS:
+        raise HTTPException(400, "Please sign up with a permanent email address.")
     _check_password(password)
     if db.get_user_by_email(email):
         raise HTTPException(409, "An account with that email already exists. Try logging in.")

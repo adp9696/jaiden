@@ -54,7 +54,7 @@ def agent_definition(model: str | None = None, name: str = "Jaiden") -> dict[str
                     {"name": "web_search", "enabled": True, "allowed_domains": config.WEB_DOMAINS,
                      "user_location": {"type": "approximate", "country": "US"}},
                     {"name": "web_fetch", "enabled": True, "allowed_domains": config.WEB_DOMAINS,
-                     "max_content_tokens": 30000},
+                     "max_content_tokens": 8000},
                 ],
             },
             *tool_pkg.definitions(),

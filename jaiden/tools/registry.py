@@ -88,8 +88,8 @@ def run(name: str, args: Any, user_id: str = "default") -> tuple[str, bool]:
         if isinstance(result, dict):
             result.setdefault("as_of", datetime.now().astimezone().isoformat(timespec="seconds"))
         text = json.dumps(result, default=str)
-        if len(text) > 60_000:
-            text = text[:60_000] + '..."(truncated)"'
+        if len(text) > 20_000:
+            text = text[:20_000] + '..."(truncated)"'
         return text, False
     except (SourceError, ValueError) as e:
         log.warning("tool %s failed (args=%s): %s", name, args, e)

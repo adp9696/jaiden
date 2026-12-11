@@ -125,7 +125,8 @@ CREATE TABLE IF NOT EXISTS usage (
     chat_id TEXT,
     created_at TEXT NOT NULL,
     plan TEXT,
-    agent TEXT
+    agent TEXT,
+    cost_cents INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_usage_user ON usage(user_id, created_at);
 CREATE TABLE IF NOT EXISTS stripe_events (
@@ -178,6 +179,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(chats)")}
     if "agent" not in cols:
         conn.execute("ALTER TABLE chats ADD COLUMN agent TEXT")
+    if "cost_cents" not in cols:
+        conn.execute("ALTER TABLE chats ADD COLUMN cost_cents INTEGER")
+    if "cost_cents" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage)")}:
+        conn.execute("ALTER TABLE usage ADD COLUMN cost_cents INTEGER")
 
 
 @contextmanager
@@ -628,20 +633,48 @@ def use_password_reset(token_hash: str) -> str | None:
 
 
 # ---------------------------------------------------------------- question usage
-def record_question(user_id: str, chat_id: str | None, plan: str | None, agent: str | None) -> None:
+def record_question(user_id: str, chat_id: str | None, plan: str | None, agent: str | None) -> int:
     with connect() as c:
-        c.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
-                  (user_id, chat_id, now_iso(), plan, agent))
+        cur = c.execute("INSERT INTO usage(user_id, chat_id, created_at, plan, agent) VALUES(?,?,?,?,?)",
+                        (user_id, chat_id, now_iso(), plan, agent))
+        return int(cur.lastrowid)
 
 
-def count_questions(user_id: str | None, since_iso: str) -> int:
+def count_questions(user_id: str | None, since_iso: str, agent: str | None = None) -> int:
+    sql, args = "SELECT COUNT(*) n FROM usage WHERE created_at >= ?", [since_iso]
+    if user_id is not None:
+        sql += " AND user_id=?"
+        args.append(user_id)
+    if agent is not None:
+        sql += " AND agent=?"
+        args.append(agent)
     with connect() as c:
-        if user_id is None:
-            row = c.execute("SELECT COUNT(*) n FROM usage WHERE created_at >= ?", (since_iso,)).fetchone()
-        else:
-            row = c.execute("SELECT COUNT(*) n FROM usage WHERE user_id=? AND created_at >= ?",
-                            (user_id, since_iso)).fetchone()
-    return int(row["n"])
+        return int(c.execute(sql, args).fetchone()["n"])
+
+
+def set_question_cost(usage_id: int, cents: int) -> None:
+    with connect() as c:
+        c.execute("UPDATE usage SET cost_cents=? WHERE id=?", (max(0, int(cents)), usage_id))
+
+
+def chat_cost_cents(chat_id: str) -> int:
+    with connect() as c:
+        row = c.execute("SELECT cost_cents FROM chats WHERE chat_id=?", (chat_id,)).fetchone()
+    return int(row["cost_cents"] or 0) if row else 0
+
+
+def set_chat_cost_cents(chat_id: str, cents: int) -> None:
+    with connect() as c:
+        c.execute("UPDATE chats SET cost_cents=? WHERE chat_id=?", (int(cents), chat_id))
+
+
+def cost_report(since_iso: str) -> dict[str, dict[str, Any]]:
+    """Per model: questions asked, questions with a measured cost, and measured spend (cents)."""
+    with connect() as c:
+        rows = c.execute(
+            "SELECT COALESCE(agent,'unknown') agent, COUNT(*) n, COUNT(cost_cents) measured, "
+            "COALESCE(SUM(cost_cents),0) cents FROM usage WHERE created_at >= ? GROUP BY agent", (since_iso,)).fetchall()
+    return {r["agent"]: {"questions": r["n"], "measured": r["measured"], "cents": r["cents"]} for r in rows}
 
 
 def questions_by_agent(since_iso: str) -> dict[str, int]:

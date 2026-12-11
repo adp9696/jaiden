@@ -80,11 +80,13 @@ The hosted version adds accounts, plans and billing on top of the same app.
 | Plan | Price | Questions | Model |
 |---|---|---|---|
 | Free | $0 | 3 per rolling week | Claude Sonnet 5.5 |
-| Pro | $29/month | 150 per billing month | Claude Sonnet 5.5 |
-| Sharp | $79/month | 300 per billing month | Claude Opus 5.5 |
+| Pro | $29/month | 90 per billing month | Claude Sonnet 5.5 |
+| Sharp | $79/month | 180 per billing month, including 20 "deep dive" chats | Sonnet 5.5; deep dives run on Claude Opus 5.5 |
 
 Paid plans start with a 7-day trial (card collected up front, one trial per customer). One question is one
-message to Jaiden. Plan prices and limits live in `jaiden/plans.py`; the real prices live in Stripe.
+message to Jaiden. The trial is capped at 25 questions (`JAIDEN_TRIAL_QUESTIONS`). Plan prices and limits live in `jaiden/plans.py`; the real prices live in Stripe.
+
+**Margins.** Every turn's real cost is read from the session's `list_cost` and stored on the question; the admin page shows real cost per question by model, AI spend, Stripe fees and the month's margin. Each chat has a spend cap (`JAIDEN_BUDGET_SONNET`, default $4; `JAIDEN_BUDGET_OPUS`, default $8) after which the user is asked to start a new chat. `web_fetch` returns at most 8,000 tokens and tool results are trimmed to 20,000 characters. Signups are limited to 5 per IP per day and disposable email domains are refused.
 
 ### Before you charge anyone
 

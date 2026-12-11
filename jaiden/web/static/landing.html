@@ -101,7 +101,7 @@
       <details><summary>Which leagues does Jaiden cover?</summary><p>NFL, NBA, MLB and NHL: game lines (spreads, moneylines, puck and run lines, totals), player props, situational trends and matchup research for each.</p></details>
       <details><summary>What counts as a question?</summary><p>Each message you send to Jaiden is one question, no matter how much research it does to answer it. Your bet tracker and profile don't use questions.</p></details>
       <details><summary>Which sportsbooks does it check?</summary><p>DraftKings, FanDuel, BetMGM, Caesars, ESPN BET, BetRivers, Fanatics, Hard Rock Bet, Bally Bet, betPARX, Fliff, Circa and more, plus sharp offshore books such as Pinnacle used as a reference for the fair line.</p></details>
-      <details><summary>What's the difference between Pro and Sharp?</summary><p>Sharp gives you twice the questions and runs on our strongest model, which goes deeper on complicated questions like multi-game slates and props with many factors.</p></details>
+      <details><summary>What's the difference between Pro and Sharp?</summary><p>Sharp gives you twice the questions and 20 "deep dives" a month: start a chat in deep-dive mode and it runs on our strongest model, which goes further on complicated questions like multi-game slates and props with many factors.</p></details>
       <details><summary>Can I cancel?</summary><p>Yes, anytime from Manage billing in the app. You keep your plan until the end of the period you've paid for.</p></details>
       <details><summary>Is sports betting legal where I live?</summary><p>It depends on your state. Jaiden doesn't take bets; it only does research. You're responsible for following the laws where you are, and you must be 21 or older to use Jaiden.</p></details>
     </div>
@@ -123,13 +123,13 @@
   const check = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
   const FALLBACK = [
     { key: "free", name: "Free", price: 0, questions: 3, period: "week", blurb: "Try Jaiden on a few questions a week" },
-    { key: "pro", name: "Pro", price: 29, questions: 150, period: "month", blurb: "Daily research for regular bettors" },
-    { key: "sharp", name: "Sharp", price: 79, questions: 300, period: "month", blurb: "Deepest research on our strongest model" },
+    { key: "pro", name: "Pro", price: 29, questions: 90, period: "month", blurb: "Daily research for regular bettors" },
+    { key: "sharp", name: "Sharp", price: 79, questions: 180, period: "month", blurb: "More questions plus deep dives on our strongest model", deep: 20 },
   ];
   const extras = {
     free: ["Live odds and fair lines", "Bet tracker and CLV", "Standard model"],
     pro: ["Everything in Free", "Plenty for a question or more every day", "Remembers your books and style"],
-    sharp: ["Everything in Pro", "Our strongest model for deeper answers", "Twice the questions"],
+    sharp: ["Everything in Pro", "20 deep dives a month on our strongest model", "Twice the questions"],
   };
   const render = (plans) => {
     document.getElementById("plans").innerHTML = plans.map((p) => `

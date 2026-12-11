@@ -116,6 +116,10 @@ def ensure_session(chat_id: str, user_id: str, title: str, agent_key: str | None
     client = _client()
     store_id = _memory_store(client, ids, user_id)
     key, agent = _agent_ref(ids, agent_key)
+    extra: dict[str, Any] = {}
+    cap = config.SESSION_BUDGET.get(key, 0)
+    if cap > 0:  # the platform stops new work once a single chat has spent this much
+        extra["budget"] = {"type": "limit", "max_list_cost": {"amount": str(int(cap * 100)), "currency": "USD"}}
     session = client.beta.sessions.create(
         agent=agent,
         environment_id=ids["environment_id"],
@@ -126,6 +130,7 @@ def ensure_session(chat_id: str, user_id: str, title: str, agent_key: str | None
                             "(if present) at the start of a conversation; update them when you learn something durable.",
         }],
         metadata={"chat_id": chat_id, "user_id": user_id},
+        **extra,
     )
     db.create_chat(chat_id, user_id, title, agent=key)
     db.set_chat_session(chat_id, session.id)
@@ -141,6 +146,19 @@ def _summarize_input(name: str, inp: dict[str, Any]) -> str:
     if inp.get("filters"):
         parts.append("filters=" + json.dumps(inp["filters"]))
     return ", ".join(parts)[:160]
+
+
+def _turn_cost(client, session_id: str, chat_id: str) -> int | None:
+    """Cents this turn cost: the session's cumulative list cost now, minus what we last recorded. None if unknown."""
+    try:
+        s = client.beta.sessions.retrieve(session_id)
+        total = int(s.usage.list_cost.amount)
+    except Exception as e:
+        log.warning("could not read cost for session %s: %s", session_id, e)
+        return None
+    before = db.chat_cost_cents(chat_id)
+    db.set_chat_cost_cents(chat_id, total)
+    return max(0, total - before)
 
 
 def run_turn(chat_id: str | None, text: str, user_id: str = "default",
@@ -162,7 +180,7 @@ def run_turn(chat_id: str | None, text: str, user_id: str = "default",
 
     final_texts: list[str] = []
     seen: set[str] = set()
-    state = {"done": False, "errored": False}
+    state = {"done": False, "errored": False, "budget": False}
 
     def handle(ev: Any) -> list[dict[str, Any]]:
         """Translate one session event into UI events (and act on tool calls). Idempotent by event id."""
@@ -177,6 +195,8 @@ def run_turn(chat_id: str | None, text: str, user_id: str = "default",
                 return [{"type": "error", "message": "The session ended. Start a new chat."}]
             if ev.stop_reason.type != "requires_action":
                 state["done"] = True
+                if ev.stop_reason.type == "budget_reached":
+                    state["budget"] = True
             return []
         if eid is not None and t not in ("event_start", "event_delta"):
             if eid in seen:
@@ -254,7 +274,12 @@ def run_turn(chat_id: str | None, text: str, user_id: str = "default",
             break
         log.info("session %s stream closed mid-turn; reconnecting (%d)", session_id, reconnects)
         time.sleep(min(2 * reconnects, 10))
-    if not final_texts and state["done"] and not state["errored"]:
+    cost = _turn_cost(client, session_id, chat_id)
+    if cost is not None:
+        yield {"type": "cost", "cents": cost}
+    if state["budget"]:
+        yield {"type": "error", "message": "This chat has used up its research allowance. Start a new chat to keep going."}
+    elif not final_texts and state["done"] and not state["errored"]:
         yield {"type": "error", "message": "Jaiden finished without writing an answer. Try asking again."}
     if final_texts:
         db.add_message(chat_id, "assistant", "\n\n".join(final_texts))
