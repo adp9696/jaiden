@@ -68,18 +68,34 @@ def _attach_closing_lines(g: pd.DataFrame, sport: str) -> pd.DataFrame:
     if g.empty:
         return g
     with db.connect() as c:
+        # finished games are rolled up into closing_lines nightly; games from the last day still come from snapshots
+        closed = c.execute("SELECT home, away, commence_time, spread, total FROM closing_lines WHERE sport=?", (sport,)).fetchall()
         rows = c.execute(
             "SELECT s.home, s.away, s.commence_time, s.market, s.outcome, s.point, s.price FROM odds_snapshots s "
             "JOIN (SELECT event_id, MAX(taken_at) t FROM odds_snapshots WHERE sport=? AND taken_at <= commence_time "
+            "AND event_id NOT IN (SELECT event_id FROM closing_lines WHERE sport=?) "
             "GROUP BY event_id) last ON s.event_id=last.event_id AND s.taken_at=last.t WHERE s.market IN ('spreads','totals')",
-            (sport,),
+            (sport, sport),
         ).fetchall()
-    if not rows:
+    if not rows and not closed:
         return g
-    snap = pd.DataFrame([dict(r) for r in rows])
-    snap["day"] = pd.to_datetime(snap["commence_time"], utc=True).dt.tz_convert("America/New_York").dt.date
-    spreads = snap[(snap["market"] == "spreads") & (snap["outcome"] == snap["home"])].groupby(["home", "away", "day"])["point"].median()
-    totals = snap[(snap["market"] == "totals") & (snap["outcome"] == "Over")].groupby(["home", "away", "day"])["point"].median()
+    spreads: dict[Any, float] = {}
+    totals: dict[Any, float] = {}
+    if rows:
+        snap = pd.DataFrame([dict(r) for r in rows])
+        snap["day"] = pd.to_datetime(snap["commence_time"], utc=True).dt.tz_convert("America/New_York").dt.date
+        spreads.update(snap[(snap["market"] == "spreads") & (snap["outcome"] == snap["home"])]
+                       .groupby(["home", "away", "day"])["point"].median().to_dict())
+        totals.update(snap[(snap["market"] == "totals") & (snap["outcome"] == "Over")]
+                      .groupby(["home", "away", "day"])["point"].median().to_dict())
+    if closed:
+        cl = pd.DataFrame([dict(r) for r in closed])
+        cl["day"] = pd.to_datetime(cl["commence_time"], utc=True).dt.tz_convert("America/New_York").dt.date
+        for r in cl.itertuples():
+            if r.spread is not None and not pd.isna(r.spread):
+                spreads[(r.home, r.away, r.day)] = float(r.spread)
+            if r.total is not None and not pd.isna(r.total):
+                totals[(r.home, r.away, r.day)] = float(r.total)
     g = g.copy()
     keys = list(zip(g["home"], g["away"], g["date"].dt.date))
     g["home_spread"] = [spreads.get(k, v) for k, v in zip(keys, g["home_spread"])]

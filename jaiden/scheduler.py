@@ -90,12 +90,45 @@ def warm_history() -> None:
             log.warning("history warm-up failed for %s: %s", sport, e)
 
 
+def nightly_maintenance() -> dict:
+    """Everything that grows over time gets capped here: cache rows, old odds snapshots (rolled up into one
+    closing-line row per game first), expired sign-in sessions."""
+    out: dict = {}
+    for name, fn in (("cache", db.prune_cache), ("storage", db.maintenance)):
+        try:
+            out[name] = fn()
+        except Exception as e:  # pragma: no cover - logged for the operator
+            log.warning("%s maintenance failed: %s", name, e)
+    log.info("nightly maintenance: %s", out)
+    return out
+
+
+DISK_MIN_FREE_MB = 150
+DISK_MIN_FREE_FRACTION = 0.15
+
+
+def disk_guard() -> bool:
+    """Every 30 minutes: when free disk space runs low, clean up right away instead of waiting for the night.
+    Returns True when it had to act."""
+    try:
+        u = db.disk_usage()
+    except OSError:
+        return False
+    if u["free_mb"] >= max(DISK_MIN_FREE_MB, DISK_MIN_FREE_FRACTION * u["total_mb"]):
+        db.ensure_reserve()
+        return False
+    log.warning("low disk space (%s MB free of %s MB): cleaning up", u["free_mb"], u["total_mb"])
+    db.prune_cache()
+    db.expire_snapshots(days=3)
+    return True
+
+
 def backup_db() -> str | None:
-    """Copy the live database to a second file next to it (hosted version, nightly)."""
-    log.info("cache cleanup: %s", db.prune_cache())
+    """Copy the data worth keeping to a second, small database file next to the live one (hosted, nightly)."""
     target = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
     try:
-        db.backup_to(target)
+        if not db.backup_to(target):
+            return None
     except Exception as e:  # pragma: no cover - logged for the operator
         log.error("database backup failed: %s", e)
         return None
@@ -113,6 +146,9 @@ def start():
     for hour in (2, 3, 5):
         sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)
     sched.add_job(warm_history, "cron", hour=6, minute=7, id="warm_history", replace_existing=True)
+    sched.add_job(nightly_maintenance, "cron", hour=3, minute=41, id="maintenance", replace_existing=True)
+    sched.add_job(nightly_maintenance, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=1), id="maintenance_now")
+    sched.add_job(disk_guard, "interval", minutes=30, id="disk_guard", replace_existing=True)
     if config.SAAS:  # also right after a deploy
         sched.add_job(warm_history, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=2), id="warm_now")
     if config.SAAS:

@@ -69,7 +69,7 @@ def get_odds(sport: str, matchup: str | None = None, markets: list[str] | None =
     prof = _profile(user_id)
     evs = odds_api.odds(sport, ",".join(markets), books=prof["books"])
     for e in evs:
-        db.save_snapshots(odds_api.snapshot_rows(e))
+        db.save_snapshots(odds_api.snapshot_rows(e), min_gap_minutes=30)
     evs = _match_events(evs, _teams_in(sport, matchup))
     out = []
     for e in evs[:16 if not matchup else 4]:
@@ -166,14 +166,14 @@ def find_edges(sport: str, markets: list[str] | None = None, min_ev_pct: float |
         if not ev:
             return {"note": f"no upcoming {sport.upper()} event found for {event}"}
         e = odds_api.event_odds(sport, ev[0]["id"], ",".join(keys), books=prof["books"])
-        db.save_snapshots(odds_api.snapshot_rows(e))
+        db.save_snapshots(odds_api.snapshot_rows(e), min_gap_minutes=30)
         for k in keys:
             found.extend(market.edges(e, k, my_books, min_ev))
     else:
         markets = markets or ["h2h", "spreads", "totals"]
         evs = odds_api.odds(sport, ",".join(markets), books=prof["books"])
         for e in evs:
-            db.save_snapshots(odds_api.snapshot_rows(e))
+            db.save_snapshots(odds_api.snapshot_rows(e), min_gap_minutes=30)
             for m in markets:
                 found.extend(market.edges(e, m, my_books, min_ev))
     found.sort(key=lambda x: -x["ev_pct"])
@@ -257,7 +257,7 @@ def scan_slate(sport: str, date: str | None = None, days: int | None = None, tea
         try:
             live = odds_api.odds(sport, "h2h,totals" if sport in config.ML_SPORTS else "spreads,totals", books=_profile(user_id)["books"])
             for e in live:
-                db.save_snapshots(odds_api.snapshot_rows(e))
+                db.save_snapshots(odds_api.snapshot_rows(e), min_gap_minutes=30)
             g = history.apply_live_lines(g, live)
             live_used = True
         except cache.SourceError:
@@ -317,7 +317,6 @@ def player_prop_analysis(sport: str, player: str, stat: str, line: float | None 
                 ev = _match_events(odds_api.events(sport), _teams_in(sport, team))
                 if ev:
                     e = odds_api.event_odds(sport, ev[0]["id"], key, books=_profile(user_id)["books"])
-                    db.save_snapshots(odds_api.snapshot_rows(e))
                     last = log["player"].split()[-1].lower()
                     pairs = [p for p in market.board(e, key) if p["description"] and last in p["description"].lower()]
                     if pairs:

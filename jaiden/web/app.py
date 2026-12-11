@@ -426,13 +426,6 @@ def convert(odds: int) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ admin
-def _disk() -> dict[str, Any] | None:
-    try:
-        return db.disk_usage()
-    except OSError:
-        return None
-
-
 @app.get("/api/admin/summary")
 def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
@@ -459,6 +452,6 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
         "daily_question_limit": config.DAILY_QUESTION_LIMIT,
         "odds_credits": odds_api.credits(),
         "agents": runner.agent_status(),
-        "disk": _disk(),
+        "storage": db.storage_report(),
         "users": users,
     }

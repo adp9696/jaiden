@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -60,6 +61,17 @@ CREATE TABLE IF NOT EXISTS odds_snapshots (
     point REAL
 );
 CREATE INDEX IF NOT EXISTS idx_snap_event ON odds_snapshots(event_id, market, taken_at);
+CREATE TABLE IF NOT EXISTS closing_lines (
+    sport TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    home TEXT,
+    away TEXT,
+    commence_time TEXT,
+    spread REAL,
+    total REAL,
+    home_ml INTEGER,
+    PRIMARY KEY (sport, event_id)
+);
 CREATE TABLE IF NOT EXISTS chats (
     chat_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -258,23 +270,143 @@ def list_bets(user_id: str = "default", status: str | None = None) -> list[dict[
 
 
 # ---------------------------------------------------------------- odds snapshots
-def save_snapshots(rows: list[dict[str, Any]]) -> int:
+GAME_MARKETS = ("h2h", "spreads", "totals")
+SNAPSHOT_RETENTION_DAYS = 14
+TOOL_WRITE_FLOOR_MB = 50  # below this much free disk, optional writes made while answering a question stop
+SCHEDULER_WRITE_FLOOR_MB = 20
+
+
+def _free_bytes() -> int:
+    return shutil.disk_usage(config.DB_PATH.parent).free
+
+
+def _low_disk(floor_mb: int) -> bool:
+    try:
+        return _free_bytes() < floor_mb * 1024 * 1024
+    except OSError:
+        return False
+
+
+def save_snapshots(rows: list[dict[str, Any]], min_gap_minutes: int | None = None) -> int:
+    """Store odds snapshots (game markets only: nothing reads player-prop history).
+
+    The background scheduler saves everything (default). Tool calls made while answering a question pass
+    `min_gap_minutes`: an event+market that already has a snapshot newer than that is skipped, since the
+    prices are the same cached ones. Snapshots are optional: a full disk skips them instead of failing.
+    """
+    rows = [r for r in rows if r.get("market") in GAME_MARKETS]
     if not rows:
         return 0
+    if _low_disk(TOOL_WRITE_FLOOR_MB if min_gap_minutes else SCHEDULER_WRITE_FLOOR_MB):
+        log.warning("low disk space: not saving %d odds snapshot rows", len(rows))
+        return 0
     taken = now_iso()
-    with connect() as c:
-        c.executemany(
-            "INSERT INTO odds_snapshots(taken_at, sport, event_id, commence_time, home, away, book, market, outcome, price, point) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            [
-                (
-                    r.get("taken_at", taken), r["sport"], r["event_id"], r.get("commence_time"), r.get("home"),
-                    r.get("away"), r["book"], r["market"], r["outcome"], r.get("price"), r.get("point"),
-                )
-                for r in rows
-            ],
-        )
+    try:
+        with connect() as c:
+            if min_gap_minutes:
+                cutoff = (datetime.now(timezone.utc) - timedelta(minutes=min_gap_minutes)).isoformat(timespec="seconds")
+                ids = sorted({r["event_id"] for r in rows})
+                recent = {(r["event_id"], r["market"]) for r in c.execute(
+                    f"SELECT event_id, market FROM odds_snapshots WHERE event_id IN ({','.join('?' * len(ids))}) "
+                    "AND taken_at > ? GROUP BY event_id, market", [*ids, cutoff])}
+                rows = [r for r in rows if (r["event_id"], r["market"]) not in recent]
+                if not rows:
+                    return 0
+            c.executemany(
+                "INSERT INTO odds_snapshots(taken_at, sport, event_id, commence_time, home, away, book, market, outcome, price, point) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (
+                        r.get("taken_at", taken), r["sport"], r["event_id"], r.get("commence_time"), r.get("home"),
+                        r.get("away"), r["book"], r["market"], r["outcome"], r.get("price"), r.get("point"),
+                    )
+                    for r in rows
+                ],
+            )
+    except sqlite3.OperationalError as e:
+        log.warning("could not save odds snapshots: %s", e)
+        return 0
     return len(rows)
+
+
+def rollup_closing_lines(now: datetime | None = None) -> int:
+    """One small row per finished game (consensus closing spread, total, home moneyline), taken from the
+    game's last pre-game snapshot. Lets old snapshots be deleted without losing the closing lines."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=1)).isoformat(timespec="seconds")
+    made = 0
+    with connect() as c:
+        events = c.execute(
+            "SELECT event_id, sport, home, away, commence_time, MAX(taken_at) AS t FROM odds_snapshots "
+            "WHERE commence_time < ? AND taken_at <= commence_time GROUP BY event_id "
+            "HAVING event_id NOT IN (SELECT event_id FROM closing_lines)", (cutoff,)).fetchall()
+        for e in events:
+            snap = c.execute("SELECT market, outcome, point, price FROM odds_snapshots WHERE event_id=? AND taken_at=?",
+                             (e["event_id"], e["t"])).fetchall()
+
+            def med(market: str, outcome: str, col: str) -> float | None:
+                vals = sorted(r[col] for r in snap if r["market"] == market and r["outcome"] == outcome and r[col] is not None)
+                if not vals:
+                    return None
+                mid = len(vals) // 2
+                return float(vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2)
+            ml = med("h2h", e["home"], "price")
+            c.execute("INSERT OR REPLACE INTO closing_lines VALUES(?,?,?,?,?,?,?,?)",
+                      (e["sport"], e["event_id"], e["home"], e["away"], e["commence_time"],
+                       med("spreads", e["home"], "point"), med("totals", "Over", "point"),
+                       None if ml is None else int(round(ml))))
+            made += 1
+    return made
+
+
+def expire_snapshots(days: float = SNAPSHOT_RETENTION_DAYS, batch: int = 20000) -> int:
+    """Delete snapshots older than `days` (in batches, so a tight disk is never asked for much at once)."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    total = 0
+    while True:
+        try:
+            with connect() as c:
+                n = c.execute("DELETE FROM odds_snapshots WHERE id IN "
+                              "(SELECT id FROM odds_snapshots WHERE taken_at < ? LIMIT ?)", (cutoff, batch)).rowcount
+            with connect() as c:
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError as e:
+            log.warning("could not expire odds snapshots: %s", e)
+            break
+        total += n
+        if n < batch:
+            break
+    return total
+
+
+def maintenance() -> dict[str, int]:
+    """Nightly housekeeping for everything that grows over time."""
+    out = {"closing_lines": rollup_closing_lines(), "snapshots_expired": expire_snapshots()}
+    with connect() as c:
+        now = time.time()
+        out["sessions_expired"] = c.execute("DELETE FROM auth_sessions WHERE expires_at < ?", (now,)).rowcount
+        out["resets_expired"] = c.execute("DELETE FROM password_resets WHERE used=1 OR expires_at < ?", (now,)).rowcount
+    return out
+
+
+def storage_report() -> dict[str, Any]:
+    """Disk, database and big-table sizes for the admin page."""
+    out: dict[str, Any] = {}
+    try:
+        out["disk"] = disk_usage()
+    except OSError:
+        out["disk"] = None
+    def mb(p: Path) -> float:
+        try:
+            return round(p.stat().st_size / 1e6, 1)
+        except OSError:
+            return 0.0
+    out["db_mb"] = mb(config.DB_PATH)
+    out["backup_mb"] = mb(config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db"))
+    with connect() as c:
+        out["rows"] = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                       for t in ("odds_snapshots", "closing_lines", "http_cache", "messages", "chats", "usage")}
+    return out
 
 
 def get_snapshots(event_id: str, market: str | None = None) -> list[dict[str, Any]]:
@@ -546,22 +678,43 @@ def subscription_counts() -> dict[tuple[str, str], int]:
             "SELECT plan, subscription_status, COUNT(*) n FROM users GROUP BY plan, subscription_status").fetchall()}
 
 
-def backup_to(target: Path) -> None:
-    """Consistent copy of the database using SQLite's online backup (safe while the app is running).
+BACKUP_MIN_FREE_MB = 50
 
-    The HTTP cache is dropped from the copy (it rebuilds itself), except stored historical game lines.
-    """
+
+def backup_to(target: Path) -> bool:
+    """Copy the data worth keeping (accounts, bets, chats, profiles, closing lines, stored game lines) into a
+    fresh, small database. Odds snapshots and the HTTP cache are left out: they rebuild themselves.
+    Skipped (False) when the disk is nearly full. Safe while the app is running."""
+    if _low_disk(BACKUP_MIN_FREE_MB):
+        log.warning("low disk space: skipping the database backup")
+        return False
     tmp = target.with_suffix(".tmp")
-    with connect() as c:
-        dst = sqlite3.connect(tmp)
-        try:
-            c.backup(dst)
-            dst.execute("DELETE FROM http_cache WHERE key NOT LIKE 'espnline:%'")
-            dst.commit()
-            dst.execute("VACUUM")
-        finally:
-            dst.close()
+    tmp.unlink(missing_ok=True)
+    skip = {"odds_snapshots", "http_cache", "sqlite_sequence"}
+    dst = sqlite3.connect(tmp)
+    dst.row_factory = sqlite3.Row
+    try:
+        dst.executescript(SCHEMA)
+        _migrate(dst)
+        dst.execute("ATTACH DATABASE ? AS src", (str(config.DB_PATH),))
+        names = [r[0] for r in dst.execute("SELECT name FROM src.sqlite_master WHERE type='table'")]
+        for t in names:
+            if t in skip or t.startswith("sqlite_"):
+                continue
+            cols = [r["name"] for r in dst.execute(f"PRAGMA main.table_info({t})")]
+            have = {r["name"] for r in dst.execute(f"PRAGMA src.table_info({t})")}
+            cols = [c for c in cols if c in have]
+            dst.execute(f"INSERT INTO main.{t}({','.join(cols)}) SELECT {','.join(cols)} FROM src.{t}")
+        dst.execute("INSERT INTO main.http_cache SELECT * FROM src.http_cache WHERE key LIKE 'espnline:%'")
+        dst.commit()
+        dst.execute("DETACH DATABASE src")
+    except Exception:
+        dst.close()
+        tmp.unlink(missing_ok=True)
+        raise
+    dst.close()
     tmp.replace(target)
+    return True
 
 
 BIG_BACKUP_BYTES = 200 * 1024 * 1024
@@ -573,6 +726,34 @@ def disk_usage() -> dict[str, float]:
     """Usage of the disk holding the database, in MB."""
     u = shutil.disk_usage(config.DB_PATH.parent)
     return {"total_mb": round(u.total / 1e6), "used_mb": round(u.used / 1e6), "free_mb": round(u.free / 1e6)}
+
+
+RESERVE_BYTES = 64 * 1024 * 1024
+
+
+def _reserve_path() -> Path:
+    return config.DB_PATH.with_name("disk_reserve.bin")
+
+
+def ensure_reserve() -> bool:
+    """Keep a placeholder file of real (zero) bytes on the disk. When the disk fills up, deleting it gives the
+    cleanup room to work: SQLite needs some free space even to delete rows. Only created with plenty of room."""
+    path = _reserve_path()
+    if path.exists():
+        return True
+    try:
+        if _free_bytes() < RESERVE_BYTES * 3:
+            return False
+        chunk = b"\0" * (1024 * 1024)
+        with open(path, "wb") as f:
+            for _ in range(RESERVE_BYTES // len(chunk)):
+                f.write(chunk)
+            f.flush()
+            os.fsync(f.fileno())
+        return True
+    except OSError:
+        path.unlink(missing_ok=True)
+        return False
 
 
 def prune_cache(vacuum: bool = True, batch: int = 25) -> dict[str, Any]:
@@ -592,7 +773,10 @@ def prune_cache(vacuum: bool = True, batch: int = 25) -> dict[str, Any]:
     folder = config.DB_PATH.parent
     try:
         backup = config.DB_PATH.with_name(config.DB_PATH.stem + ".backup.db")
-        low = shutil.disk_usage(folder).free < LOW_DISK_BYTES
+        low = _free_bytes() < LOW_DISK_BYTES
+        if low and _reserve_path().exists():  # the emergency reserve: gives SQLite room to delete rows
+            _reserve_path().unlink()
+            out["files_removed"].append(_reserve_path().name)
         # an oversized backup always goes; any backup goes when space is low (the nightly job remakes it)
         if backup.exists() and (low or backup.stat().st_size > BIG_BACKUP_BYTES):
             backup.unlink()
@@ -635,10 +819,16 @@ def prune_cache(vacuum: bool = True, batch: int = 25) -> dict[str, Any]:
         try:
             with connect() as c:
                 c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                c.execute("VACUUM")
-            out["vacuumed"] = True
+                live = (c.execute("PRAGMA page_count").fetchone()[0] - c.execute("PRAGMA freelist_count").fetchone()[0]) \
+                    * c.execute("PRAGMA page_size").fetchone()[0]
+                if _free_bytes() >= live * 1.2 + 5 * 1024 * 1024:  # VACUUM writes a full copy of the live data
+                    c.execute("VACUUM")
+                    out["vacuumed"] = True
+                else:
+                    out["vacuum_skipped"] = "not enough free space; freed pages will be reused"
         except Exception as e:  # freed pages are reused anyway
             out["errors"].append(f"vacuum: {e}")
+    out["reserve"] = ensure_reserve()
     try:
         out["free_mb_after"] = disk_usage()["free_mb"]
     except OSError:
