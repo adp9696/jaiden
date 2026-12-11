@@ -16,6 +16,8 @@ MODEL = "claude-opus-5-5"  # model for single-user local mode (JAIDEN_LOCAL_AGEN
 # "saas":  accounts, Stripe plans and usage caps for paying customers (set this on Render).
 MODE = os.getenv("JAIDEN_MODE", "local").strip().lower()
 SAAS = MODE == "saas"
+# Beta: the site says so and nobody can subscribe yet. Set JAIDEN_BETA=0 to open paid plans.
+BETA = os.getenv("JAIDEN_BETA", "1").strip() != "0"
 APP_URL = os.getenv("APP_URL", "http://localhost:8000").rstrip("/")
 ADMIN_EMAILS = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
 

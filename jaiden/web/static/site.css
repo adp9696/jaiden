@@ -141,3 +141,7 @@ footer.site-foot .rg { flex-basis: 100%; }
   .demo .row { grid-template-columns: 1fr; }
   .hero { padding-top: 48px; }
 }
+
+.beta-pill { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font: 700 10.5px/1.5 inherit; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-text); background: var(--accent-soft); border: 1px solid color-mix(in oklab, var(--accent) 40%, transparent); vertical-align: middle; }
+.beta-note { margin: 14px auto 0; max-width: 620px; padding: 10px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--text); font-size: 14px; text-align: center; }
+.plan .btn.disabled { opacity: .55; pointer-events: none; }

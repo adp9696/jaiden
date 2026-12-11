@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -152,7 +152,15 @@ class CheckoutIn(BaseModel):
 
 
 # ------------------------------------------------------------------ pages
-def _page(name: str) -> FileResponse:
+BETA_PILL = '<span class="beta-pill" title="Jaiden is in beta">Beta</span>'
+
+
+def _page(name: str) -> Response:
+    """Serve a static page; while in beta, pages with a <!--beta--> marker get the Beta pill."""
+    if config.SAAS and name.endswith(".html"):
+        html = (STATIC / name).read_text(encoding="utf-8")
+        if "<!--beta-->" in html:
+            return HTMLResponse(html.replace("<!--beta-->", BETA_PILL if config.BETA else ""))
     return FileResponse(STATIC / name)
 
 
@@ -194,7 +202,7 @@ def _me(user: dict[str, Any]) -> dict[str, Any]:
     if not config.SAAS:
         return {"mode": "local", "user": None, "usage": None, "plans": [], "billing": False}
     return {"mode": "saas", "user": auth.public_user(user), "usage": plans.usage(user), "plans": plans.public_plans(),
-            "billing": bool(config.STRIPE_SECRET_KEY)}
+            "billing": bool(config.STRIPE_SECRET_KEY) and not config.BETA, "beta": config.BETA}
 
 
 @app.post("/api/auth/signup")
@@ -247,6 +255,8 @@ def _saas_only() -> None:
 @app.post("/api/billing/checkout")
 def checkout(body: CheckoutIn, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
     _saas_only()
+    if config.BETA:
+        raise HTTPException(403, "Jaiden is in beta and paid plans aren't open yet. Free accounts work now.")
     return {"url": billing.checkout_url(user, body.plan, body.interval)}
 
 

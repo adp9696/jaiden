@@ -14,7 +14,7 @@
 <body class="site">
 <header class="topbar">
   <div class="wrap">
-    <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden</b></a>
+    <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden</b><!--beta--></a>
   </div>
 </header>
 
@@ -108,7 +108,7 @@
   });
 
   const hash = new URLSearchParams(location.hash.slice(1));
-  plan = ["pro"].includes(hash.get("plan")) ? hash.get("plan") : "";
+  plan = !document.querySelector(".beta-pill") && ["pro"].includes(hash.get("plan")) ? hash.get("plan") : "";
   interval = hash.get("interval") === "year" ? "year" : "month";
   if (hash.has("reset")) { token = hash.get("reset"); setMode("reset"); }
   else setMode(hash.has("signup") ? "signup" : "login");

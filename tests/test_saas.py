@@ -20,6 +20,7 @@ WHSEC = "whsec_test_secret"
 @pytest.fixture(autouse=True)
 def saas(monkeypatch):
     monkeypatch.setattr(config, "SAAS", True)
+    monkeypatch.setattr(config, "BETA", False)
     monkeypatch.setattr(config, "APP_URL", "http://testserver")
     monkeypatch.setattr(config, "ADMIN_EMAILS", {"boss@example.com"})
     monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", WHSEC)
@@ -480,3 +481,14 @@ def test_yearly_subscribers_count_as_449_over_12_in_mrr(monkeypatch):
     db.update_user(uid, is_admin=1, plan="pro", subscription_status="active", billing_interval="year")
     mrr = c.get("/api/admin/summary").json()["mrr"]
     assert abs(mrr - 449 / 12) < 0.01
+
+
+def test_beta_blocks_checkout_and_marks_pages(monkeypatch):
+    monkeypatch.setattr(config, "BETA", True)
+    c = signup("beta@example.com")
+    assert c.post("/api/billing/checkout", json={"plan": "pro"}).status_code == 403
+    me = c.get("/api/me").json()
+    assert me["beta"] is True and me["billing"] is False
+    assert 'class="beta-pill"' in c.get("/").text and 'class="beta-pill"' in c.get("/track-record").text
+    monkeypatch.setattr(config, "BETA", False)
+    assert 'class="beta-pill"' not in c.get("/").text
