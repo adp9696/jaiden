@@ -22,6 +22,17 @@ EVENTS = ["checkout.session.completed", "customer.subscription.created", "custom
           "customer.subscription.resumed", "invoice.payment_failed"]
 
 
+def meta(obj, key):
+    """Metadata value from a Stripe object (newer stripe versions are not dicts, older ones are)."""
+    m = getattr(obj, "metadata", None)
+    if m is None:
+        return None
+    try:
+        return m[key]
+    except (KeyError, TypeError):
+        return None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--app-url", default=config.APP_URL, help="public URL of the hosted app (for the webhook)")
@@ -34,8 +45,8 @@ def main() -> None:
     live = config.STRIPE_SECRET_KEY.startswith(("sk_live", "rk_live"))
     print(f"Stripe {'LIVE' if live else 'test'} mode\n")
 
-    existing = {p.metadata.get("jaiden_plan"): p for p in client.v1.products.list(params={"limit": 100, "active": True}).data
-                if p.metadata and p.metadata.get("jaiden_plan")}
+    existing = {meta(p, "jaiden_plan"): p for p in client.v1.products.list(params={"limit": 100, "active": True}).data
+                if meta(p, "jaiden_plan")}
     prices: dict[str, str] = {}
     products: dict[str, str] = {}
     for key in PAID:
