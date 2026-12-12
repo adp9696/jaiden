@@ -83,7 +83,8 @@ X_CLIENT_ID = os.getenv("X_CLIENT_ID", "").strip()
 X_CLIENT_SECRET = os.getenv("X_CLIENT_SECRET", "").strip()
 X_ACCESS_TOKEN = os.getenv("X_ACCESS_TOKEN", "").strip()
 X_REFRESH_TOKEN = os.getenv("X_REFRESH_TOKEN", "").strip()
-X_LINK = os.getenv("JAIDEN_X_LINK", f"{APP_URL}/track-record").strip()   # put "" in it to leave the link out
+X_LINK = os.getenv("JAIDEN_X_LINK", "").strip()      # empty: the thread has no link (add it by hand in a reply)
+X_MAX_LEN = int(os.getenv("JAIDEN_X_MAX_LEN", "4000"))   # X Premium allows long posts; 280 on a free account
 TRACKER_ENABLED = os.getenv("JAIDEN_TRACKER", "1" if SAAS else "0") == "1"
 # Picks are only taken at these US-licensed books; the two sharp books are fetched only to price the fair line.
 TRACKER_PICK_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "hardrockbet"]

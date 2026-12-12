@@ -93,35 +93,60 @@ def pick_line(p: dict[str, Any]) -> str:
     return f"{nickname(p['away'])}/{nickname(p['home'])} {side}{_num(p['point'])} {tail}"
 
 
-def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = None) -> list[str]:
-    """Turn today's picks (soonest game first) into posts of at most 280 characters each."""
-    picks = sorted(picks, key=lambda p: (p["commence_time"], p["id"]))
-    lines = [pick_line(p) for p in picks]
-    et = now.astimezone(ET)
-    day = f"{et.strftime('%b')} {et.day}"       # "Dec 12" (strftime's %-d is not portable)
-    link = config.X_LINK if link is None else link
-    footer = (f"Full ledger: {link}\n\n" if link else "") + "Research, not advice. 21+."
-    footer_len = (len(f"Full ledger: ") + LINK_LEN + 2 if link else 0) + len("Research, not advice. 21+.")
-    reserve = len(f"Jaiden picks, {day} (10/10)\n\n")    # worst-case header
+def track_day(now: datetime) -> int:
+    """Day 1 is the day of the first pick in the ledger (ET); a day with no picks still counts."""
+    first = db.list_picks(order="id", limit=1)
+    if not first:
+        return 1
+    start = datetime.fromisoformat(first[0]["created_at"]).astimezone(ET).date()
+    return max(1, (now.astimezone(ET).date() - start).days + 1)
+
+
+def _pack(lines: list[str], cap: int) -> list[list[str]]:
+    """Fill posts in order, then spread the lines evenly so no post is left nearly empty."""
     chunks: list[list[str]] = [[]]
     size = 0
     for ln in lines:
         add = len(ln) + (1 if chunks[-1] else 0)
-        if chunks[-1] and size + add > MAX_LEN - reserve:
+        if chunks[-1] and size + add > cap:
             chunks.append([])
             size, add = 0, len(ln)
         chunks[-1].append(ln)
         size += add
-    last_body = sum(len(x) + 1 for x in chunks[-1])
-    if last_body + reserve + 2 + footer_len > MAX_LEN:
-        chunks.append([])                                   # the footer gets a post of its own
+    n = len(chunks)
+    if n > 1:
+        q, r = divmod(len(lines), n)
+        even, i = [], 0
+        for k in range(n):
+            take = q + (1 if k < r else 0)
+            even.append(lines[i:i + take])
+            i += take
+        if all(len("\n".join(c)) <= cap for c in even):
+            return even
+    return chunks
+
+
+def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = None,
+                 max_len: int | None = None, day_n: int | None = None) -> list[str]:
+    """Turn today's picks (soonest game first) into one post, or several if they exceed `max_len`.
+
+    Every post starts "Jaiden picks, Dec 12, Day 2". A link is added only if one is configured."""
+    max_len = config.X_MAX_LEN if max_len is None else max_len
+    picks = sorted(picks, key=lambda p: (p["commence_time"], p["id"]))
+    lines = [pick_line(p) for p in picks]
+    et = now.astimezone(ET)
+    head = f"Jaiden picks, {et.strftime('%b')} {et.day}, Day {track_day(now) if day_n is None else day_n}"
+    link = config.X_LINK if link is None else link
+    footer_cost = (len("Full ledger: ") + LINK_LEN + 2) if link else 0
+    cap = max_len - len(head + " (10/10)") - 2 - footer_cost
+    chunks = _pack(lines, cap)
     n = len(chunks)
     posts = []
     for i, ch in enumerate(chunks, 1):
-        head = f"Jaiden picks, {day} ({i}/{n})" if i == 1 else f"({i}/{n})"
-        body = head + ("\n\n" + "\n".join(ch) if ch else "")
-        if i == n:
-            body += "\n\n" + footer
+        title = head if n == 1 else f"{head} ({i}/{n})"
+        body = title + "\n\n" + "\n".join(ch)
+        if link and i == n:
+            body += f"\n\nFull ledger: {link}"
         posts.append(body)
     return posts
 
@@ -230,11 +255,23 @@ def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, An
     db.cache_set(key, state, 5 * 86400)       # record first: a crash half way must not lead to a double post
     reply_to = None
     try:
-        for text in posts:
+        try:
+            reply_to = send_post(posts[0], None)
+        except RuntimeError as e:
+            # X may refuse a long post (account without long-post access): retry once as 280-character posts
+            if "X returned 4" not in str(e) or max(len(t) for t in posts) <= MAX_LEN:
+                raise
+            log.warning("long post refused (%s); splitting into %d-character posts", str(e)[:120], MAX_LEN)
+            posts = build_thread(picks, now, max_len=MAX_LEN)
+            state["total"] = len(posts)
+            reply_to = send_post(posts[0], None)
+        state["ids"].append(reply_to)
+        db.cache_set(key, state, 5 * 86400)
+        for text in posts[1:]:
+            time.sleep(1)
             reply_to = send_post(text, reply_to)
             state["ids"].append(reply_to)
             db.cache_set(key, state, 5 * 86400)
-            time.sleep(1)
     except Exception as e:
         state["error"] = str(e)[:300]
         db.cache_set(key, state, 5 * 86400)

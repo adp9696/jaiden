@@ -47,20 +47,30 @@ def test_pick_lines_use_the_tweet_style():
         == "Devils/Bruins U6 (-110) @ Caesars"
 
 
-def test_thread_is_ordered_chunked_and_within_280():
+def test_thread_is_one_post_with_day_header_and_no_footer():
     picks = [_pick(i, start=f"2026-12-13T0{i % 5}:10:00+00:00", player=f"Player Number{i}") for i in range(1, 14)]
-    posts = social.build_thread(picks, NOW, link="https://x.example/track-record")
-    assert all(len(p) <= 280 for p in posts), [len(p) for p in posts]
-    assert posts[0].startswith("Jaiden picks, Dec 12 (1/") and f"/{len(posts)})" in posts[0]
-    assert posts[-1].endswith("Research, not advice. 21+.") and "Full ledger: https://x.example/track-record" in posts[-1]
-    body = "\n".join(posts)
-    assert sum(1 for p in picks if f"Number{p['id']} " in body) == 13          # every pick appears once
-    assert body.index("Number5 ") < body.index("Number1 ")                       # starts 00:10, before Number1's 01:10
+    posts = social.build_thread(picks, NOW, link="", day_n=2)
+    assert len(posts) == 1
+    assert posts[0].startswith("Jaiden picks, Dec 12, Day 2\n\n") and "(1/" not in posts[0]
+    assert "Research, not advice" not in posts[0] and "http" not in posts[0] and "Full ledger" not in posts[0]
+    lines = posts[0].split("\n")[2:]
+    assert len(lines) == 13 and all(f"Number{i} " in "\n".join(lines) for i in range(1, 14))
+    assert posts[0].index("Number5 ") < posts[0].index("Number1 ")            # 00:10 start before 01:10
 
 
-def test_thread_without_link_and_single_post():
-    posts = social.build_thread([_pick(1)], NOW, link="")
-    assert len(posts) == 1 and "Full ledger" not in posts[0] and posts[0].endswith("21+.")
+def test_long_day_splits_evenly_and_every_post_keeps_the_header():
+    picks = [_pick(i, player=f"Player Number{i}") for i in range(1, 14)]
+    posts = social.build_thread(picks, NOW, link="", max_len=280, day_n=3)
+    assert len(posts) > 1 and all(len(p) <= 280 for p in posts)
+    n = len(posts)
+    assert all(p.startswith(f"Jaiden picks, Dec 12, Day 3 ({i}/{n})") for i, p in enumerate(posts, 1))
+    counts = [len(p.split("\n")) - 2 for p in posts]
+    assert max(counts) - min(counts) <= 1 and sum(counts) == 13
+
+
+def test_a_link_is_only_added_when_configured():
+    assert "Full ledger: https://x.example/t" in social.build_thread([_pick(1)], NOW, link="https://x.example/t", day_n=1)[-1]
+    assert "http" not in social.build_thread([_pick(1)], NOW, link="", day_n=1)[0]
 
 
 @pytest.fixture
@@ -110,6 +120,7 @@ def test_failure_half_way_never_posts_twice(ledger, monkeypatch):
         ledger(f"p{i}", "2026-12-13T00:10:00+00:00", player=f"Longname Playerone{i}")
     monkeypatch.setattr(social.time, "sleep", lambda s: None)
     monkeypatch.setattr(config, "X_POST_MODE", "live")
+    monkeypatch.setattr(config, "X_MAX_LEN", 280)     # a free account, so the day is split into several posts
     _tokens(monkeypatch)
     calls = []
 
@@ -177,3 +188,35 @@ def test_check_reports_the_account_without_posting(ledger, monkeypatch):
     assert posts == [social.TOKEN_URL]                                       # only a token refresh, never a tweet
     _tokens(monkeypatch, "")
     assert social.check()["ok"] is False
+
+
+def test_day_number_counts_calendar_days_from_the_first_pick(ledger):
+    ledger("first", "2026-12-12T01:00:00+00:00", made=NOW - timedelta(days=1))          # made Dec 11
+    assert social.track_day(NOW) == 2                                                    # Dec 12 is Day 2
+    assert social.track_day(NOW + timedelta(days=1)) == 3
+    assert social.track_day(NOW + timedelta(days=5)) == 7                                # a skipped day still counts
+
+
+def test_games_after_midnight_et_are_not_todays(ledger):
+    ledger("late", "2026-12-13T05:10:00+00:00")        # 12:10 am ET on Dec 13: tomorrow's game
+    ledger("tonight", "2026-12-13T04:30:00+00:00")     # 11:30 pm ET on Dec 12: still today
+    assert [p["pick_key"] for p in social.todays_picks(NOW)] == ["tonight"]
+
+
+def test_a_refused_long_post_falls_back_to_short_posts_once(ledger, monkeypatch):
+    for i in range(14):
+        ledger(f"p{i}", "2026-12-13T00:10:00+00:00", player=f"Longname Playerone{i}")
+    monkeypatch.setattr(social.time, "sleep", lambda s: None)
+    monkeypatch.setattr(config, "X_POST_MODE", "live")
+    _tokens(monkeypatch)
+    sent = []
+
+    def fake(text, reply_to=None):
+        sent.append(text)
+        if len(text) > 280:
+            raise RuntimeError("X returned 403: tweet too long")
+        return f"id{len(sent)}"
+    monkeypatch.setattr(social, "send_post", fake)
+    r = social.post_daily(NOW)
+    assert r["posted"] >= 2 and len(sent[0]) > 280 and all(len(t) <= 280 for t in sent[1:])
+    assert "skipped" in social.post_daily(NOW)
