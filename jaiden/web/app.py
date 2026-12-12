@@ -500,6 +500,12 @@ def admin_x(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     return social.status()
 
 
+@app.post("/api/admin/x/check")
+def admin_x_check(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Test the X tokens (refreshing them if needed). Posts nothing."""
+    return social.check()
+
+
 @app.post("/api/admin/x/draft")
 def admin_x_draft(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Draft today's thread from the ledger without posting it (works in any mode)."""

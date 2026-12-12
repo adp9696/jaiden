@@ -5,7 +5,7 @@ within moments of that price. Three modes, set with JAIDEN_X_POST:
 
   off   (default) nothing is drafted or posted
   dry   the thread is drafted and stored for the admin page to preview; nothing is sent
-  live  the thread is posted to the account whose keys are set in the environment
+  live  the thread is posted to the account whose tokens are set in the environment
 
 Safeguards: at most one thread per ET day (recorded before the first tweet goes out, so a failure half way can't
 cause a double post), only picks made today for games played today, and nothing is posted if there are none.
@@ -14,13 +14,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import logging
-import secrets
 import time
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -31,6 +28,8 @@ from jaiden.store import db
 log = logging.getLogger("jaiden.social")
 ET = ZoneInfo("America/New_York")
 API_URL = "https://api.x.com/2/tweets"
+TOKEN_URL = "https://api.x.com/2/oauth2/token"
+ME_URL = "https://api.x.com/2/users/me"
 MAX_LEN = 280
 LINK_LEN = 23      # X counts every link as 23 characters
 
@@ -140,40 +139,70 @@ def todays_picks(now: datetime) -> list[dict[str, Any]]:
 
 
 # ------------------------------------------------------------------ posting
-def _enc(s: str) -> str:
-    return quote(str(s), safe="~")
+# X apps made after Dec 1, 2026 use OAuth 2.0 user tokens: an access token that lasts about two hours and a
+# single-use refresh token. Each refresh returns a new refresh token, so the latest pair is kept in the database;
+# the values in the environment only seed it (and reset it if you generate new tokens in the console).
+TOKEN_KEY = "x:tokens"
+TOKEN_TTL = 400 * 86400
+REFRESH_MARGIN = 600           # refresh when fewer than 10 minutes of life are left
 
 
-def oauth_header(method: str, url: str, creds: dict[str, str], nonce: str | None = None, ts: str | None = None) -> str:
-    """OAuth 1.0a user-context header. A JSON body is not part of the signature."""
-    params = {
-        "oauth_consumer_key": creds["api_key"], "oauth_nonce": nonce or secrets.token_hex(16),
-        "oauth_signature_method": "HMAC-SHA1", "oauth_timestamp": ts or str(int(time.time())),
-        "oauth_token": creds["access_token"], "oauth_version": "1.0",
-    }
-    base = "&".join([method.upper(), _enc(url), _enc("&".join(f"{_enc(k)}={_enc(v)}" for k, v in sorted(params.items())))])
-    key = f"{_enc(creds['api_secret'])}&{_enc(creds['access_secret'])}"
-    params["oauth_signature"] = base64.b64encode(hmac.new(key.encode(), base.encode(), hashlib.sha1).digest()).decode()
-    return "OAuth " + ", ".join(f'{_enc(k)}="{_enc(v)}"' for k, v in sorted(params.items()))
+def _configured() -> bool:
+    return all((config.X_CLIENT_ID, config.X_ACCESS_TOKEN, config.X_REFRESH_TOKEN))
 
 
-def _creds() -> dict[str, str] | None:
-    c = {"api_key": config.X_API_KEY, "api_secret": config.X_API_SECRET,
-         "access_token": config.X_ACCESS_TOKEN, "access_secret": config.X_ACCESS_SECRET}
-    return c if all(c.values()) else None
+def _seed(refresh: str) -> str:
+    return hashlib.sha256(refresh.encode()).hexdigest()[:12]
+
+
+def _refresh(state: dict[str, Any]) -> dict[str, Any]:
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if config.X_CLIENT_SECRET:     # an app with a client secret is a confidential client
+        basic = base64.b64encode(f"{config.X_CLIENT_ID}:{config.X_CLIENT_SECRET}".encode()).decode()
+        headers["Authorization"] = f"Basic {basic}"
+    r = httpx.post(TOKEN_URL, headers=headers, timeout=20, data={
+        "grant_type": "refresh_token", "refresh_token": state["refresh"], "client_id": config.X_CLIENT_ID})
+    if r.status_code >= 300:
+        raise RuntimeError("X refused the refresh token: generate a new access token in the developer console and "
+                           f"update X_ACCESS_TOKEN and X_REFRESH_TOKEN ({r.status_code}: {r.text[:160]})")
+    d = r.json()
+    new = {"seed": state["seed"], "access": d["access_token"], "refresh": d.get("refresh_token") or state["refresh"],
+           "expires_at": time.time() + int(d.get("expires_in", 7200))}
+    db.cache_set(TOKEN_KEY, new, TOKEN_TTL)      # saved before use: the old refresh token is spent
+    return new
+
+
+def _access_token() -> str:
+    if not _configured():
+        raise RuntimeError("X tokens are not set")
+    seed = _seed(config.X_REFRESH_TOKEN)
+    state = db.cache_get(TOKEN_KEY)
+    if not state or state.get("seed") != seed:       # first run, or new tokens were put in the environment
+        state = {"seed": seed, "access": config.X_ACCESS_TOKEN, "refresh": config.X_REFRESH_TOKEN, "expires_at": 0}
+    if state["expires_at"] - time.time() < REFRESH_MARGIN:
+        state = _refresh(state)
+    return state["access"]
 
 
 def send_post(text: str, reply_to: str | None = None) -> str:
-    creds = _creds()
-    if not creds:
-        raise RuntimeError("X keys are not set")
     body: dict[str, Any] = {"text": text}
     if reply_to:
         body["reply"] = {"in_reply_to_tweet_id": reply_to}
-    r = httpx.post(API_URL, json=body, timeout=20, headers={"Authorization": oauth_header("POST", API_URL, creds)})
+    r = httpx.post(API_URL, json=body, timeout=20, headers={"Authorization": f"Bearer {_access_token()}"})
     if r.status_code >= 300:
         raise RuntimeError(f"X returned {r.status_code}: {r.text[:200]}")
     return str(r.json()["data"]["id"])
+
+
+def check() -> dict[str, Any]:
+    """Prove the tokens work (refreshing them if needed) by asking X who we are. Posts nothing."""
+    try:
+        r = httpx.get(ME_URL, timeout=20, headers={"Authorization": f"Bearer {_access_token()}"})
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+    if r.status_code >= 300:
+        return {"ok": False, "error": f"X returned {r.status_code}: {r.text[:200]}"}
+    return {"ok": True, "account": "@" + str(r.json().get("data", {}).get("username", "?"))}
 
 
 def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, Any]:
@@ -194,8 +223,9 @@ def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, An
     db.cache_set("x:last_draft", preview, 30 * 86400)
     if mode != "live":
         return {"drafted": len(posts), "mode": "dry", "posts": posts}
-    if not _creds():
-        return {"error": "JAIDEN_X_POST is live but the four X keys are not all set", "posts": posts}
+    if not _configured():
+        return {"error": "JAIDEN_X_POST is live but X_CLIENT_ID, X_ACCESS_TOKEN and X_REFRESH_TOKEN are not all set",
+                "posts": posts}
     state: dict[str, Any] = {"day": day, "total": len(posts), "ids": [], "started_at": now.isoformat(timespec="seconds")}
     db.cache_set(key, state, 5 * 86400)       # record first: a crash half way must not lead to a double post
     reply_to = None
@@ -216,5 +246,5 @@ def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, An
 
 def status() -> dict[str, Any]:
     day = datetime.now(timezone.utc).astimezone(ET).date().isoformat()
-    return {"mode": config.X_POST_MODE, "keys_set": _creds() is not None, "today": db.cache_get(f"x:thread:{day}"),
+    return {"mode": config.X_POST_MODE, "keys_set": _configured(), "today": db.cache_get(f"x:thread:{day}"),
             "last_draft": db.cache_get("x:last_draft")}

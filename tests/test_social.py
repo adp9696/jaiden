@@ -9,6 +9,20 @@ from jaiden.store import db
 NOW = datetime(2026, 12, 12, 17, 30, tzinfo=timezone.utc)   # 12:30 pm ET
 
 
+def _tokens(monkeypatch, value="seed"):
+    for k, v in (("X_CLIENT_ID", "cid"), ("X_CLIENT_SECRET", "csecret"), ("X_ACCESS_TOKEN", "access0"),
+                 ("X_REFRESH_TOKEN", "refresh0")):
+        monkeypatch.setattr(config, k, v if value else "")
+
+
+class FakeResp:
+    def __init__(self, code=200, body=None):
+        self.status_code, self._body, self.text = code, body or {}, str(body)
+
+    def json(self):
+        return self._body
+
+
 def _pick(i, kind="prop", start="2026-12-13T00:10:00+00:00", **kw):
     row = dict(id=i, kind=kind, sport="nhl", event="Edmonton Oilers @ Ottawa Senators", home="Ottawa Senators",
                away="Edmonton Oilers", commence_time=start, market="player_points", player="Thomas Chabot",
@@ -85,8 +99,7 @@ def test_modes_and_once_a_day(ledger, monkeypatch):
     r = social.post_daily(NOW)
     assert r["mode"] == "dry" and r["drafted"] == 1 and not sent
     monkeypatch.setattr(config, "X_POST_MODE", "live")
-    monkeypatch.setattr(config, "X_API_KEY", "k"); monkeypatch.setattr(config, "X_API_SECRET", "s")
-    monkeypatch.setattr(config, "X_ACCESS_TOKEN", "t"); monkeypatch.setattr(config, "X_ACCESS_SECRET", "ts")
+    _tokens(monkeypatch)
     assert social.post_daily(NOW)["posted"] == 1 and len(sent) == 1
     assert "skipped" in social.post_daily(NOW) and len(sent) == 1           # second run does nothing
     assert social.post_daily(NOW, force=True)["posted"] == 1 and len(sent) == 2
@@ -97,8 +110,7 @@ def test_failure_half_way_never_posts_twice(ledger, monkeypatch):
         ledger(f"p{i}", "2026-12-13T00:10:00+00:00", player=f"Longname Playerone{i}")
     monkeypatch.setattr(social.time, "sleep", lambda s: None)
     monkeypatch.setattr(config, "X_POST_MODE", "live")
-    for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
-        monkeypatch.setattr(config, k, "x")
+    _tokens(monkeypatch)
     calls = []
 
     def flaky(text, reply_to=None):
@@ -116,18 +128,52 @@ def test_failure_half_way_never_posts_twice(ledger, monkeypatch):
 def test_live_without_keys_posts_nothing(ledger, monkeypatch):
     ledger("a", "2026-12-13T00:10:00+00:00")
     monkeypatch.setattr(config, "X_POST_MODE", "live")
-    for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
-        monkeypatch.setattr(config, k, "")
-    assert "keys" in social.post_daily(NOW)["error"]
+    _tokens(monkeypatch, "")
+    assert "not all set" in social.post_daily(NOW)["error"]
 
 
-def test_oauth_signature_matches_a_reference_implementation():
-    oauthlib = pytest.importorskip("oauthlib.oauth1")
-    creds = {"api_key": "ck", "api_secret": "cs", "access_token": "at", "access_secret": "as"}
-    mine = social.oauth_header("POST", social.API_URL, creds, nonce="abc123", ts="1700000000")
-    c = oauthlib.Client("ck", client_secret="cs", resource_owner_key="at", resource_owner_secret="as",
-                        nonce="abc123", timestamp="1700000000", signature_type=oauthlib.SIGNATURE_TYPE_AUTH_HEADER)
-    _, headers, _ = c.sign(social.API_URL, http_method="POST")
-    theirs = dict(p.strip().split("=", 1) for p in headers["Authorization"][6:].split(","))
-    sig = dict(p.strip().split("=", 1) for p in mine[6:].split(","))["oauth_signature"]
-    assert sig == theirs["oauth_signature"]
+def test_refresh_rotates_and_saves_the_new_refresh_token(ledger, monkeypatch):
+    _tokens(monkeypatch)
+    seen = []
+
+    def fake_post(url, **kw):
+        seen.append((url, kw))
+        if url == social.TOKEN_URL:
+            n = sum(1 for u, _ in seen if u == social.TOKEN_URL)
+            return FakeResp(200, {"access_token": f"access{n}", "refresh_token": f"refresh{n}", "expires_in": 7200})
+        return FakeResp(200, {"data": {"id": "t1"}})
+    monkeypatch.setattr(social.httpx, "post", fake_post)
+    assert social.send_post("hello") == "t1"
+    url, kw = seen[0]
+    assert url == social.TOKEN_URL and kw["data"] == {"grant_type": "refresh_token", "refresh_token": "refresh0", "client_id": "cid"}
+    import base64
+    assert kw["headers"]["Authorization"] == "Basic " + base64.b64encode(b"cid:csecret").decode()
+    assert seen[1][1]["headers"]["Authorization"] == "Bearer access1"        # the post used the refreshed token
+    assert db.cache_get(social.TOKEN_KEY)["refresh"] == "refresh1"           # rotated token saved
+    social.send_post("again")                                                # still fresh: no second refresh
+    assert sum(1 for u, _ in seen if u == social.TOKEN_URL) == 1
+    # new tokens generated in the console replace the saved ones
+    monkeypatch.setattr(config, "X_REFRESH_TOKEN", "brand-new")
+    social.send_post("third")
+    assert [kw["data"]["refresh_token"] for u, kw in seen if u == social.TOKEN_URL] == ["refresh0", "brand-new"]
+
+
+def test_refused_refresh_posts_nothing_and_says_what_to_do(ledger, monkeypatch):
+    _tokens(monkeypatch)
+    ledger("a", "2026-12-13T00:10:00+00:00")
+    monkeypatch.setattr(config, "X_POST_MODE", "live")
+    monkeypatch.setattr(social.httpx, "post", lambda url, **kw: FakeResp(400, {"error": "invalid_grant"}))
+    r = social.post_daily(NOW)
+    assert r["posted"] == 0 and "generate a new access token" in r["error"]
+
+
+def test_check_reports_the_account_without_posting(ledger, monkeypatch):
+    _tokens(monkeypatch)
+    posts = []
+    monkeypatch.setattr(social.httpx, "post", lambda url, **kw: posts.append(url) or FakeResp(
+        200, {"access_token": "a1", "refresh_token": "r1", "expires_in": 7200}))
+    monkeypatch.setattr(social.httpx, "get", lambda url, **kw: FakeResp(200, {"data": {"username": "JaidenBets"}}))
+    assert social.check() == {"ok": True, "account": "@JaidenBets"}
+    assert posts == [social.TOKEN_URL]                                       # only a token refresh, never a tweet
+    _tokens(monkeypatch, "")
+    assert social.check()["ok"] is False

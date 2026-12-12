@@ -78,10 +78,11 @@ ODDS_BOOKS = [b.strip() for b in os.getenv("JAIDEN_ODDS_BOOKS", ",".join([
 X_POST_MODE = os.getenv("JAIDEN_X_POST", "off").strip().lower()
 if X_POST_MODE not in ("off", "dry", "live"):
     X_POST_MODE = "off"
-X_API_KEY = os.getenv("X_API_KEY", "").strip()
-X_API_SECRET = os.getenv("X_API_SECRET", "").strip()
+# OAuth 2.0 user tokens: generate them in the X developer console (Keys & Tokens > Access Token).
+X_CLIENT_ID = os.getenv("X_CLIENT_ID", "").strip()
+X_CLIENT_SECRET = os.getenv("X_CLIENT_SECRET", "").strip()
 X_ACCESS_TOKEN = os.getenv("X_ACCESS_TOKEN", "").strip()
-X_ACCESS_SECRET = os.getenv("X_ACCESS_SECRET", "").strip()
+X_REFRESH_TOKEN = os.getenv("X_REFRESH_TOKEN", "").strip()
 X_LINK = os.getenv("JAIDEN_X_LINK", f"{APP_URL}/track-record").strip()   # put "" in it to leave the link out
 TRACKER_ENABLED = os.getenv("JAIDEN_TRACKER", "1" if SAAS else "0") == "1"
 # Picks are only taken at these US-licensed books; the two sharp books are fetched only to price the fair line.
