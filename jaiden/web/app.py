@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from jaiden import auth, billing, config, plans, scheduler, tracker
+from jaiden import auth, billing, config, plans, scheduler, social, tracker
 from jaiden import tools as tool_pkg
 from jaiden.agent import runner
 from jaiden.analytics import odds_math as om
@@ -485,12 +485,27 @@ def track_record_csv() -> Response:
 @app.post("/api/admin/track/run")
 def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Run a tracker job now: generate (make today's picks), close (capture closing lines) or grade."""
-    fn = {"generate": tracker.generate, "close": tracker.capture_closing, "grade": tracker.grade_pending}.get(task)
+    fn = {"generate": tracker.generate, "close": tracker.capture_closing, "grade": tracker.grade_pending,
+          "post": social.post_daily}.get(task)
     if fn is None:
-        raise HTTPException(400, "task must be generate, close or grade")
+        raise HTTPException(400, "task must be generate, close, grade or post")
     threading.Thread(target=lambda: fn(), daemon=True).start()
     _track_cache["at"] = 0.0
     return {"started": task}
+
+
+@app.get("/api/admin/x")
+def admin_x(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Posting mode, whether the keys are set, today's thread state and the last drafted thread."""
+    return social.status()
+
+
+@app.post("/api/admin/x/draft")
+def admin_x_draft(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Draft today's thread from the ledger without posting it (works in any mode)."""
+    now = datetime.now(timezone.utc)
+    picks = social.todays_picks(now)
+    return {"picks": len(picks), "posts": social.build_thread(picks, now) if picks else []}
 
 
 # ------------------------------------------------------------------ admin
@@ -543,6 +558,7 @@ def admin_summary(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
         "agents": runner.agent_status(),
         "storage": db.storage_report(),
         "waitlist": db.waitlist_count(),
+        "x": social.status(),
         "tracker": {**tracker.summary(recent=0)["overall"], "enabled": config.TRACKER_ENABLED,
                     "last_run": db.cache_get("tracker:last_run")},
         "users": users,

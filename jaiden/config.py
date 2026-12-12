@@ -74,6 +74,15 @@ ODDS_BOOKS = [b.strip() for b in os.getenv("JAIDEN_ODDS_BOOKS", ",".join([
 # --- public track record ---------------------------------------------------------------------------
 # A daily, automatic, hash-chained ledger of Jaiden's own picks (game lines and player props), graded from final
 # results. Hosted by default; costs Odds API credits, so it needs a paid Odds API plan.
+# Posting the daily picks to X (see jaiden/social.py): off, dry (draft only) or live.
+X_POST_MODE = os.getenv("JAIDEN_X_POST", "off").strip().lower()
+if X_POST_MODE not in ("off", "dry", "live"):
+    X_POST_MODE = "off"
+X_API_KEY = os.getenv("X_API_KEY", "").strip()
+X_API_SECRET = os.getenv("X_API_SECRET", "").strip()
+X_ACCESS_TOKEN = os.getenv("X_ACCESS_TOKEN", "").strip()
+X_ACCESS_SECRET = os.getenv("X_ACCESS_SECRET", "").strip()
+X_LINK = os.getenv("JAIDEN_X_LINK", f"{APP_URL}/track-record").strip()   # put "" in it to leave the link out
 TRACKER_ENABLED = os.getenv("JAIDEN_TRACKER", "1" if SAAS else "0") == "1"
 # Picks are only taken at these US-licensed books; the two sharp books are fetched only to price the fair line.
 TRACKER_PICK_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "hardrockbet"]

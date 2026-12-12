@@ -143,6 +143,12 @@ def track_generate() -> None:
         tracker.generate()
     except Exception as e:  # pragma: no cover - logged for the operator
         log.error("track record generation failed: %s", e)
+    try:
+        from jaiden import social
+
+        social.post_daily()   # straight after the picks are priced, so the tweets carry the same prices
+    except Exception as e:  # pragma: no cover - logged for the operator
+        log.error("posting to X failed: %s", e)
 
 
 def track_close() -> None:
