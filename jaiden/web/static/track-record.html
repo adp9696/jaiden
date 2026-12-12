@@ -196,7 +196,11 @@
   }
 
   function picks() {
-    const rows = data.recent.filter((p) => filter === "all" || p.sport === filter || p.kind === filter);
+    // Upcoming picks first, soonest game on top; graded picks follow, most recent first.
+    const t = (p) => Date.parse(p.commence_time) || 0;
+    const rows = data.recent.filter((p) => filter === "all" || p.sport === filter || p.kind === filter)
+      .sort((a, b) => (a.result === "pending") !== (b.result === "pending") ? (a.result === "pending" ? -1 : 1)
+        : a.result === "pending" ? t(a) - t(b) : t(b) - t(a));
     $("#picks").innerHTML = `<tr><th>Game time (ET)</th><th>League</th><th>Pick</th><th>Game</th><th>Book</th><th class="num">Price</th><th class="num">EV</th><th class="num">CLV</th><th>Result</th><th class="num">Units</th></tr>` +
       (rows.map((p) => `<tr><td>${esc(fmtET(p.commence_time))}</td><td>${NAMES[p.sport]} ${p.kind === "prop" ? "prop" : ""}</td><td>${pickText(p)}</td><td>${esc(p.event)}</td><td>${esc(p.book)}</td>
         <td class="num">${price(p.price)}</td><td class="num">${sgn(p.ev_pct, 1)}%</td><td class="num ${cls(p.clv_pct)}" title="${esc(p.close_note || "")}">${p.clv_pct == null ? "–" : sgn(p.clv_pct, 1) + "%"}</td>
