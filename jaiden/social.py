@@ -45,6 +45,7 @@ STATS = {
     "strikeouts": "K", "hits": "hits", "total_bases": "TB",
 }
 SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "v"}
+PARTICLES = {"st", "st.", "de", "van", "von", "der", "den", "del", "di", "da", "la", "le"}   # "Amon-Ra St. Brown"
 TWO_WORD_NICKNAMES = {"maple leafs", "red wings", "blue jackets", "golden knights", "trail blazers", "red sox",
                       "white sox", "blue jays", "timberwolves"}
 
@@ -65,10 +66,16 @@ def _signed(x: Any) -> str:
 
 
 def last_name(full: str) -> str:
+    """Surname for a tweet: drops Jr./III, keeps a leading particle ("Amon-Ra St. Brown" -> "St. Brown")."""
     parts = (full or "").replace(",", " ").split()
     while len(parts) > 1 and parts[-1].lower() in SUFFIXES:
         parts.pop()
-    return parts[-1] if parts else ""
+    if not parts:
+        return ""
+    i = len(parts) - 1
+    while i > 1 and parts[i - 1].lower() in PARTICLES:    # keep "Van", "De", "St." with the name, never the first name
+        i -= 1
+    return " ".join(parts[i:])
 
 
 def nickname(team: str) -> str:
@@ -78,19 +85,27 @@ def nickname(team: str) -> str:
     return words[-1] if words else ""
 
 
+def matchup(p: dict[str, Any]) -> str:
+    """"OKC/LAL": away team first. Falls back to nicknames if a pick holds full team names."""
+    def short(t: str) -> str:
+        return t if len(t) <= 4 else nickname(t)
+    return f"{short(p['away'] or '')}/{short(p['home'] or '')}"
+
+
 def pick_line(p: dict[str, Any]) -> str:
     book = BOOKS.get(p["book"], (p["book"] or "").replace("_", " ").title())
     tail = f"({_price(int(p['price']))}) @ {book}"
+    game = matchup(p)
     if p["kind"] == "prop":
         side = "O" if str(p["selection"]).lower().startswith("o") else "U"
         stat = STATS.get(p.get("stat") or "", (p.get("stat") or "").replace("_", " "))
-        return f"{last_name(p['player'])} {side}{_num(p['point'])} {stat} {tail}"
+        return f"{last_name(p['player'])} ({game}) {side}{_num(p['point'])} {stat} {tail}"
     if p["market"] == "h2h":
-        return f"{nickname(p['selection'])} ML {tail}"
+        return f"{nickname(p['selection'])} ({game}) ML {tail}"
     if p["market"] == "spreads":
-        return f"{nickname(p['selection'])} {_signed(p['point'])} {tail}"
+        return f"{nickname(p['selection'])} ({game}) {_signed(p['point'])} {tail}"
     side = "O" if str(p["selection"]).lower().startswith("o") else "U"
-    return f"{nickname(p['away'])}/{nickname(p['home'])} {side}{_num(p['point'])} {tail}"
+    return f"{game} {side}{_num(p['point'])} {tail}"        # a total already names both teams
 
 
 def track_day(now: datetime) -> int:
@@ -127,15 +142,21 @@ def _pack(lines: list[str], cap: int) -> list[list[str]]:
 
 
 def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = None,
-                 max_len: int | None = None, day_n: int | None = None) -> list[str]:
-    """Turn today's picks (soonest game first) into one post, or several if they exceed `max_len`.
+                 max_len: int | None = None, day_n: int | None = None, max_picks: int | None = None) -> list[str]:
+    """Turn today's picks into one post, or several if they exceed `max_len`.
 
-    Every post starts "Jaiden picks, Dec 12, Day 2". A link is added only if one is configured."""
+    Only the `max_picks` highest-EV picks are used, listed soonest game first. Every post starts
+    "Jaiden top 5 picks, Dec 12, Day 2" ("Jaiden picks" when nothing was left out). A link is only added if configured."""
     max_len = config.X_MAX_LEN if max_len is None else max_len
+    cap_picks = config.X_MAX_PICKS if max_picks is None else max_picks
+    trimmed = bool(cap_picks) and len(picks) > cap_picks
+    if trimmed:
+        picks = sorted(picks, key=lambda p: (-(p.get("ev_pct") or 0), -(p.get("model_ev_pct") or 0), p["id"]))[:cap_picks]
     picks = sorted(picks, key=lambda p: (p["commence_time"], p["id"]))
     lines = [pick_line(p) for p in picks]
     et = now.astimezone(ET)
-    head = f"Jaiden picks, {et.strftime('%b')} {et.day}, Day {track_day(now) if day_n is None else day_n}"
+    label = f"Jaiden top {cap_picks} picks" if trimmed else "Jaiden picks"
+    head = f"{label}, {et.strftime('%b')} {et.day}, Day {track_day(now) if day_n is None else day_n}"
     link = config.X_LINK if link is None else link
     footer_cost = (len("Full ledger: ") + LINK_LEN + 2) if link else 0
     cap = max_len - len(head + " (10/10)") - 2 - footer_cost

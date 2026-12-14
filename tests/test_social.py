@@ -24,32 +24,67 @@ class FakeResp:
 
 
 def _pick(i, kind="prop", start="2026-12-13T00:10:00+00:00", **kw):
-    row = dict(id=i, kind=kind, sport="nhl", event="Edmonton Oilers @ Ottawa Senators", home="Ottawa Senators",
-               away="Edmonton Oilers", commence_time=start, market="player_points", player="Thomas Chabot",
+    row = dict(id=i, kind=kind, sport="nhl", event="EDM @ OTT", home="OTT",
+               away="EDM", ev_pct=3.0, commence_time=start, market="player_points", player="Thomas Chabot",
                stat="points", selection="Over", point=0.5, book="betmgm", price=155)
     row.update(kw)
     return row
 
 
-def test_pick_lines_use_the_tweet_style():
-    assert social.pick_line(_pick(1)) == "Chabot O0.5 points".replace("points", "pts") + " (+155) @ BetMGM"
+def test_pick_lines_have_the_matchup_after_the_name():
+    assert social.pick_line(_pick(1)) == "Chabot (EDM/OTT) O0.5 pts (+155) @ BetMGM"
     assert social.pick_line(_pick(2, stat="shots_on_goal", selection="Under", point=1.5, book="hardrockbet", price=105,
-                                  player="Casey Mittelstadt")) == "Mittelstadt U1.5 SOG (+105) @ Hard Rock"
-    assert social.pick_line(_pick(3, player="Jaylen Brown Jr.", stat="rebounds", point=3.5, price=-124, book="betrivers")) \
-        == "Brown O3.5 reb (-124) @ BetRivers"
-    g = dict(kind="game", market="h2h", player=None, stat=None, selection="Boston Bruins", point=None, price=150,
-             book="williamhill_us")
-    assert social.pick_line(_pick(4, **g)) == "Bruins ML (+150) @ Caesars"
-    assert social.pick_line(_pick(5, **{**g, "market": "spreads", "selection": "Toronto Maple Leafs", "point": -1.5,
-                                        "price": -120})) == "Maple Leafs -1.5 (-120) @ Caesars"
-    assert social.pick_line(_pick(6, **{**g, "market": "totals", "selection": "Under", "point": 6, "price": -110,
-                                        "away": "New Jersey Devils", "home": "Boston Bruins"})) \
-        == "Devils/Bruins U6 (-110) @ Caesars"
+                                  player="Casey Mittelstadt")) == "Mittelstadt (EDM/OTT) U1.5 SOG (+105) @ Hard Rock"
+    assert social.pick_line(_pick(3, player="Jaylen Brown Jr.", stat="rebounds", point=3.5, price=-124, book="betrivers",
+                                  away="OKC", home="LAL")) == "Brown (OKC/LAL) O3.5 reb (-124) @ BetRivers"
+    g = dict(kind="game", market="h2h", player=None, stat=None, selection="BOS", point=None, price=150,
+             book="williamhill_us", away="NJ", home="BOS")
+    assert social.pick_line(_pick(4, **g)) == "BOS (NJ/BOS) ML (+150) @ Caesars"
+    assert social.pick_line(_pick(5, **{**g, "market": "spreads", "selection": "TOR", "point": -1.5,
+                                        "price": -120})) == "TOR (NJ/BOS) -1.5 (-120) @ Caesars"
+    assert social.pick_line(_pick(6, **{**g, "market": "totals", "selection": "Under", "point": 6, "price": -110})) \
+        == "NJ/BOS U6 (-110) @ Caesars"                            # a total already names both teams
+    # full team names (should not happen) fall back to nicknames
+    assert social.matchup(_pick(7, away="New Jersey Devils", home="Boston Bruins")) == "Devils/Bruins"
+
+
+def test_last_names_keep_particles_and_drop_suffixes():
+    ln = social.last_name
+    assert ln("Amon-Ra St. Brown") == "St. Brown"
+    assert ln("Jaylen Brown") == "Brown" and ln("Jaren Jackson Jr.") == "Jackson"
+    assert ln("Karl-Anthony Towns") == "Towns" and ln("Shai Gilgeous-Alexander") == "Gilgeous-Alexander"
+    assert ln("Jarrett Van Der Berg") == "Van Der Berg" and ln("Cooper De Jong III") == "De Jong"
+    assert ln("Madonna") == "Madonna" and ln("") == ""
+
+
+def test_only_the_top_five_by_ev_are_posted_soonest_first():
+    picks = [_pick(i, start=f"2026-12-13T0{i % 5}:10:00+00:00", player=f"Player Number{i}", ev_pct=float(i)) for i in range(1, 11)]
+    posts = social.build_thread(picks, NOW, link="", day_n=3, max_picks=5)
+    assert len(posts) == 1 and posts[0].startswith("Jaiden top 5 picks, Dec 12, Day 3\n\n")
+    lines = posts[0].split("\n")[2:]
+    assert len(lines) == 5
+    kept = sorted(int(x.split("Number")[1].split()[0]) for x in lines)
+    assert kept == [6, 7, 8, 9, 10]                                              # the five highest EV
+    starts = [int(x.split("Number")[1].split()[0]) % 5 for x in lines]
+    assert starts == sorted(starts)                                              # then soonest game first
+
+
+def test_five_or_fewer_picks_are_all_posted_and_the_header_is_not_top_five():
+    picks = [_pick(i, ev_pct=float(i)) for i in range(1, 6)]
+    head = social.build_thread(picks, NOW, link="", day_n=1, max_picks=5)[0].split("\n")[0]
+    assert head == "Jaiden picks, Dec 12, Day 1"
+    assert len(social.build_thread(picks, NOW, link="", day_n=1, max_picks=5)[0].split("\n")) == 7
+
+
+def test_ev_ties_fall_back_to_the_model_edge():
+    picks = [_pick(i, ev_pct=2.0, model_ev_pct=float(i)) for i in range(1, 5)]
+    body = social.build_thread(picks, NOW, link="", day_n=1, max_picks=2)[0]
+    assert body.count("(EDM/OTT)") == 2 and body.startswith("Jaiden top 2 picks")
 
 
 def test_thread_is_one_post_with_day_header_and_no_footer():
     picks = [_pick(i, start=f"2026-12-13T0{i % 5}:10:00+00:00", player=f"Player Number{i}") for i in range(1, 14)]
-    posts = social.build_thread(picks, NOW, link="", day_n=2)
+    posts = social.build_thread(picks, NOW, link="", day_n=2, max_picks=0)
     assert len(posts) == 1
     assert posts[0].startswith("Jaiden picks, Dec 12, Day 2\n\n") and "(1/" not in posts[0]
     assert "Research, not advice" not in posts[0] and "http" not in posts[0] and "Full ledger" not in posts[0]
@@ -60,7 +95,7 @@ def test_thread_is_one_post_with_day_header_and_no_footer():
 
 def test_long_day_splits_evenly_and_every_post_keeps_the_header():
     picks = [_pick(i, player=f"Player Number{i}") for i in range(1, 14)]
-    posts = social.build_thread(picks, NOW, link="", max_len=280, day_n=3)
+    posts = social.build_thread(picks, NOW, link="", max_len=280, day_n=3, max_picks=0)
     assert len(posts) > 1 and all(len(p) <= 280 for p in posts)
     n = len(posts)
     assert all(p.startswith(f"Jaiden picks, Dec 12, Day 3 ({i}/{n})") for i, p in enumerate(posts, 1))
@@ -121,6 +156,7 @@ def test_failure_half_way_never_posts_twice(ledger, monkeypatch):
     monkeypatch.setattr(social.time, "sleep", lambda s: None)
     monkeypatch.setattr(config, "X_POST_MODE", "live")
     monkeypatch.setattr(config, "X_MAX_LEN", 280)     # a free account, so the day is split into several posts
+    monkeypatch.setattr(config, "X_MAX_PICKS", 0)
     _tokens(monkeypatch)
     calls = []
 
@@ -208,6 +244,7 @@ def test_a_refused_long_post_falls_back_to_short_posts_once(ledger, monkeypatch)
         ledger(f"p{i}", "2026-12-13T00:10:00+00:00", player=f"Longname Playerone{i}")
     monkeypatch.setattr(social.time, "sleep", lambda s: None)
     monkeypatch.setattr(config, "X_POST_MODE", "live")
+    monkeypatch.setattr(config, "X_MAX_PICKS", 0)
     _tokens(monkeypatch)
     sent = []
 

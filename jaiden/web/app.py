@@ -511,7 +511,8 @@ def admin_x_draft(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Draft today's thread from the ledger without posting it (works in any mode)."""
     now = datetime.now(timezone.utc)
     picks = social.todays_picks(now)
-    return {"picks": len(picks), "posts": social.build_thread(picks, now) if picks else []}
+    return {"picks": len(picks), "posted_picks": min(len(picks), config.X_MAX_PICKS or len(picks)),
+            "posts": social.build_thread(picks, now) if picks else []}
 
 
 # ------------------------------------------------------------------ admin

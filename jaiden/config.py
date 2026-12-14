@@ -84,6 +84,7 @@ X_CLIENT_SECRET = os.getenv("X_CLIENT_SECRET", "").strip()
 X_ACCESS_TOKEN = os.getenv("X_ACCESS_TOKEN", "").strip()
 X_REFRESH_TOKEN = os.getenv("X_REFRESH_TOKEN", "").strip()
 X_LINK = os.getenv("JAIDEN_X_LINK", "").strip()      # empty: the thread has no link (add it by hand in a reply)
+X_MAX_PICKS = int(os.getenv("JAIDEN_X_MAX_PICKS", "5"))   # tweet only the highest-EV picks of the day
 X_MAX_LEN = int(os.getenv("JAIDEN_X_MAX_LEN", "4000"))   # X Premium allows long posts; 280 on a free account
 TRACKER_ENABLED = os.getenv("JAIDEN_TRACKER", "1" if SAAS else "0") == "1"
 # Picks are only taken at these US-licensed books; the two sharp books are fetched only to price the fair line.
