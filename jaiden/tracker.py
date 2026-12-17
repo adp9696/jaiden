@@ -35,6 +35,7 @@ ET = ZoneInfo("America/New_York")
 GAME_MARKETS = ("h2h", "spreads", "totals")
 # Earliest we try to grade after the scheduled start, by league (hours).
 MIN_HOURS_TO_GRADE = {"nba": 3.0, "nfl": 4.0, "mlb": 4.0, "nhl": 3.0}   # without a final from ESPN, wait this long
+DNP_AFTER_HOURS = 24.0   # a final game with no log row this long after the start means the player did not play
 EARLIEST_HOURS = {"nba": 2.0, "nfl": 2.5, "mlb": 2.5, "nhl": 2.0}        # with ESPN saying "final", grade from here
 VOID_AFTER = timedelta(hours=72)
 CLOSE_WINDOW_BEFORE = timedelta(minutes=12)
@@ -406,6 +407,10 @@ def grade_prop(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
                 hit.append(g)
     if not hit:
         last = max((d for d in (_to_date(g.get("date")) for g in games) if d), default=None)
+        if pick["sport"] != "nfl" and _now() >= start + timedelta(hours=DNP_AFTER_HOURS):
+            g = _find_final(pick)    # the game is long over and the player has no row: he did not play
+            if g is not None and g.get("completed"):
+                return "void", 0.0, "did not play (no entry in the game log)"
         _waiting(f"no {pick['stat'].replace('_', ' ')} row for {pick['player']} in the game log yet"
                  + (f" (latest game logged: {last})" if last else " (no games in the log)"))
         return None  # not in the log yet (or the player did not play)

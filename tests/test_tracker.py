@@ -323,3 +323,25 @@ def test_scheduler_registers_tracker_jobs(monkeypatch):
 def tracker_sched():
     from jaiden import scheduler
     return scheduler.start()
+
+
+def test_nba_name_with_suffix_finds_the_right_player(monkeypatch):
+    from jaiden.data import nba
+    idx = {"derrick jones jr.": {"id": "1", "name": "Derrick Jones Jr.", "team": "LAC"},
+           "tre jones": {"id": "2", "name": "Tre Jones", "team": "CHI"},
+           "tyus jones": {"id": "3", "name": "Tyus Jones", "team": "DEN"}}
+    monkeypatch.setattr(nba, "_espn_roster_index", lambda: idx)
+    assert nba._espn_find_player("Derrick Jones")["id"] == "1"
+    assert nba._espn_find_player("Derrick Jones Jr.")["id"] == "1"
+    with pytest.raises(ValueError):
+        nba._espn_find_player("Marcus Jones")
+
+
+def test_prop_voids_when_game_is_final_and_player_has_no_row(monkeypatch):
+    monkeypatch.setattr(tracker, "_player_log", lambda *a: {"games": []})
+    finals(monkeypatch, 100, 90)
+    p = prop()
+    monkeypatch.setattr(tracker, "_now", lambda: NOW + timedelta(hours=5 + 30))
+    assert tracker.grade_prop(p)[0] == "void"
+    monkeypatch.setattr(tracker, "_now", lambda: NOW + timedelta(hours=5 + 6))
+    assert tracker.grade_prop(p) is None   # too soon: the log may just be late

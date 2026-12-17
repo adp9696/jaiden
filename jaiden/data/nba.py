@@ -160,18 +160,23 @@ def _espn_roster_index() -> dict[str, dict[str, Any]]:
 
 def _espn_find_player(name: str) -> dict[str, Any]:
     index = _espn_roster_index()
-    key = " ".join(name.lower().replace(".", "").split())
-    if key in index:
-        return index[key]
-    plain = {" ".join(k.replace(".", "").split()): v for k, v in index.items()}
-    if key in plain:
-        return plain[key]
-    last, first = key.split()[-1], key.split()[0][:3]
-    hits = [v for k, v in plain.items() if k.split()[-1] == last and k.startswith(first)]
-    if not hits:
-        hits = [v for k, v in plain.items() if k.split()[-1] == last]
-    if not hits:
-        raise ValueError(f"no NBA player matching {name!r}")
+    suffixes = {"jr", "sr", "ii", "iii", "iv", "v"}
+
+    def norm(n: str) -> list[str]:
+        parts = " ".join(n.lower().replace(".", "").replace("'", "").split()).split()
+        while len(parts) > 1 and parts[-1] in suffixes:
+            parts.pop()                       # "Derrick Jones Jr." and "Derrick Jones" are the same player
+        return parts
+
+    want = norm(name)
+    plain = {" ".join(norm(k)): v for k, v in index.items()}
+    if " ".join(want) in plain:
+        return plain[" ".join(want)]
+    # same last name and a first name that starts the same way; never a different first name
+    hits = [v for k, v in plain.items()
+            if k.split()[-1] == want[-1] and (len(want) == 1 or k.split()[0].startswith(want[0]) or want[0].startswith(k.split()[0]))]
+    if len(hits) != 1:
+        raise ValueError(f"no single NBA player matching {name!r}" if hits else f"no NBA player matching {name!r}")
     return hits[0]
 
 
