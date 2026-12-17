@@ -489,6 +489,12 @@ def admin_track_pending(_: dict[str, Any] = Depends(admin_user)) -> dict[str, An
     return {"count": len(rows), "picks": rows}
 
 
+@app.get("/api/admin/track/audit")
+def admin_track_audit(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Re-check graded props against the current player lookup and list any whose result would differ (read-only)."""
+    return tracker.audit_graded()
+
+
 @app.post("/api/admin/track/run")
 def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Run a tracker job now: generate (make today's picks), close (capture closing lines) or grade."""

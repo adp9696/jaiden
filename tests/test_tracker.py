@@ -345,3 +345,12 @@ def test_prop_voids_when_game_is_final_and_player_has_no_row(monkeypatch):
     assert tracker.grade_prop(p)[0] == "void"
     monkeypatch.setattr(tracker, "_now", lambda: NOW + timedelta(hours=5 + 6))
     assert tracker.grade_prop(p) is None   # too soon: the log may just be late
+
+
+def test_audit_flags_a_graded_prop_whose_result_differs(monkeypatch):
+    pid = db.add_pick(prop())
+    db.update_pick(pid, {"result": "loss", "actual": 20.0, "units": -1.0, "graded_at": iso(NOW)})
+    g = {"date": "JAN 10, 2026", "opp": "BOS", "value": 30.0, "minutes": 30.0}
+    monkeypatch.setattr(tracker, "_player_log", lambda *a: {"games": [g]})
+    out = tracker.audit_graded()
+    assert out["checked"] == 1 and out["differences"][0]["now"] == "win"

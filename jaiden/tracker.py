@@ -599,3 +599,26 @@ def export_csv() -> str:
     for r in db.list_picks(order="id"):
         w.writerow([r.get(k) for k in CSV_FIELDS])
     return buf.getvalue()
+
+
+def audit_graded(limit: int = 300) -> dict[str, Any]:
+    """Re-grade already graded props with today's player lookup and list any whose stored result differs.
+    Read-only: the ledger is never changed (graded picks are final)."""
+    rows = [p for p in db.list_picks("kind='prop' AND result!='pending'", order="commence_time")][-limit:]
+    diffs, errors = [], 0
+    token = _memo.set({})
+    try:
+        for p in rows:
+            res, why = _attempt(p)
+            if res is None:
+                errors += 1
+                if p["result"] != "void":
+                    diffs.append({"id": p["id"], "player": p["player"], "event": p["event"], "stored": p["result"],
+                                  "stored_actual": p["actual"], "now": None, "note": why})
+                continue
+            if res[0] != p["result"] or (res[1] != p["actual"] and p["result"] != "void"):
+                diffs.append({"id": p["id"], "player": p["player"], "event": p["event"], "stored": p["result"],
+                              "stored_actual": p["actual"], "now": res[0], "now_actual": res[1]})
+    finally:
+        _memo.reset(token)
+    return {"checked": len(rows), "could_not_recheck": errors, "differences": diffs}
