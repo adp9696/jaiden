@@ -482,6 +482,13 @@ def track_record_csv() -> Response:
                     headers={"Content-Disposition": 'attachment; filename="jaiden-track-record.csv"'})
 
 
+@app.get("/api/admin/track/pending")
+def admin_track_pending(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Picks still pending after their game should be over, each with what it is waiting for (changes nothing)."""
+    rows = tracker.pending_report()
+    return {"count": len(rows), "picks": rows}
+
+
 @app.post("/api/admin/track/run")
 def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Run a tracker job now: generate (make today's picks), close (capture closing lines) or grade."""

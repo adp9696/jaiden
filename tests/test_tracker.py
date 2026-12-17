@@ -149,6 +149,33 @@ def test_grade_pending_records_result_and_units(monkeypatch):
     assert db.list_picks()[0]["units"] == 1.05
 
 
+def test_waiting_pick_records_why(monkeypatch):
+    db.add_pick(pick(1))
+    monkeypatch.setattr(espn, "scoreboard", lambda sport, day=None: [])
+    start = NOW + timedelta(hours=5)
+    assert tracker.grade_pending(now=start + timedelta(hours=6))["waiting"] == 1
+    note = db.list_picks()[0]["grade_note"]
+    assert note.startswith("waiting:") and "no ESPN game found" in note
+    rep = tracker.pending_report(now=start + timedelta(hours=6))
+    assert len(rep) == 1 and rep[0]["would_grade"] is None and "no ESPN game found" in rep[0]["reason"]
+
+
+def test_final_on_espn_grades_before_the_fixed_wait(monkeypatch):
+    db.add_pick(pick(1, market="h2h", selection="BOS", point=None))
+    finals(monkeypatch, 100, 90)
+    start = NOW + timedelta(hours=5)
+    assert tracker.grade_pending(now=start + timedelta(hours=1))["graded"] == 0   # before the earliest time
+    assert tracker.grade_pending(now=start + timedelta(hours=2.5))["graded"] == 1  # NBA game, ESPN says final
+
+
+def test_game_in_progress_is_never_graded_early(monkeypatch):
+    db.add_pick(pick(1, market="h2h", selection="BOS", point=None))
+    finals(monkeypatch, 100, 90, completed=False)
+    start = NOW + timedelta(hours=5)
+    assert tracker.grade_pending(now=start + timedelta(hours=3.5))["graded"] == 0
+    assert "in progress" in db.list_picks()[0]["grade_note"]
+
+
 # ------------------------------------------------------------------ closing line
 def test_capture_closing_records_clv(monkeypatch):
     monkeypatch.setattr(config, "ODDS_API_KEY", "k")

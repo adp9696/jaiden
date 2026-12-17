@@ -171,7 +171,7 @@ def track_grade() -> None:
 
 def _add_tracker_jobs(sched, prices: bool) -> None:
     """Track record: grading needs no Odds API credits; picks and closing lines do."""
-    sched.add_job(track_grade, "interval", minutes=30, id="track_grade", replace_existing=True)
+    sched.add_job(track_grade, "interval", minutes=10, id="track_grade", replace_existing=True)
     if prices:
         sched.add_job(track_generate, "cron", hour=12, minute=30, id="track_generate", replace_existing=True)
         sched.add_job(track_close, "interval", minutes=5, id="track_close", replace_existing=True)

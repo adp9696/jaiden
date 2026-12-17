@@ -14,6 +14,7 @@ Nothing is ever chosen after the fact: picks are never removed, and void or ungr
 """
 from __future__ import annotations
 
+import contextvars
 import csv
 import io
 import logging
@@ -33,7 +34,8 @@ log = logging.getLogger("jaiden.tracker")
 ET = ZoneInfo("America/New_York")
 GAME_MARKETS = ("h2h", "spreads", "totals")
 # Earliest we try to grade after the scheduled start, by league (hours).
-MIN_HOURS_TO_GRADE = {"nba": 3.0, "nfl": 4.0, "mlb": 4.0, "nhl": 3.0}
+MIN_HOURS_TO_GRADE = {"nba": 3.0, "nfl": 4.0, "mlb": 4.0, "nhl": 3.0}   # without a final from ESPN, wait this long
+EARLIEST_HOURS = {"nba": 2.0, "nfl": 2.5, "mlb": 2.5, "nhl": 2.0}        # with ESPN saying "final", grade from here
 VOID_AFTER = timedelta(hours=72)
 CLOSE_WINDOW_BEFORE = timedelta(minutes=12)
 CLOSE_WINDOW_AFTER = timedelta(minutes=3)
@@ -296,25 +298,56 @@ def _result(actual: float, point: float, side: str) -> str:
     return "win" if (actual > point) == (side == "Over") else "loss"
 
 
+# Why the last grading attempt returned None, so a pick that stays pending can say what it is waiting for.
+_why: contextvars.ContextVar[str | None] = contextvars.ContextVar("grade_why", default=None)
+
+
+def _waiting(reason: str) -> None:
+    _why.set(reason)
+
+
+# During one grading run each ESPN scoreboard day is fetched once and shared between picks.
+_memo: contextvars.ContextVar[dict | None] = contextvars.ContextVar("scoreboard_memo", default=None)
+
+
+def _scoreboard(sport: str, day: date) -> list[dict[str, Any]]:
+    memo = _memo.get()
+    if memo is not None and (sport, day) in memo:
+        return memo[(sport, day)]
+    with cache.fresh():
+        games = espn.scoreboard(sport, day)
+    if memo is not None:
+        memo[(sport, day)] = games
+    return games
+
+
 def _find_final(pick: dict[str, Any]) -> dict[str, Any] | None:
     start = _parse(pick["commence_time"])
     days = {start.date(), (start - timedelta(days=1)).date(), start.astimezone(ET).date()}
+    failed = 0
     for d in sorted(days):
         try:
-            with cache.fresh():
-                games = espn.scoreboard(pick["sport"], d)
+            games = _scoreboard(pick["sport"], d)
         except cache.SourceError:
+            failed += 1
             continue
         for g in games:
             when = _parse(g.get("date"))
             if g["home"] == pick["home"] and g["away"] == pick["away"] and when and abs(when - start) < timedelta(hours=14):
                 return g
+    if failed == len(days):
+        _waiting("ESPN scoreboard could not be reached")
+    else:
+        _waiting(f"no ESPN game found for {pick['away']} @ {pick['home']}")
     return None
 
 
 def grade_game(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
     g = _find_final(pick)
-    if not g or not g.get("completed") or g.get("home_score") is None:
+    if not g:
+        return None
+    if not g.get("completed") or g.get("home_score") is None:
+        _waiting(f"ESPN does not show {pick['away']} @ {pick['home']} as final yet ({g.get('status') or 'status unknown'})")
         return None
     hs, as_ = float(g["home_score"]), float(g["away_score"])
     m, sel = pick["market"], pick["selection"]
@@ -349,14 +382,21 @@ def _nfl_week(pick: dict[str, Any]) -> tuple[int, int] | None:
 
 
 def grade_prop(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
-    with cache.fresh():
-        log_ = _player_log(pick["sport"], pick["player"], pick["stat"])
+    try:
+        with cache.fresh():
+            log_ = _player_log(pick["sport"], pick["player"], pick["stat"])
+    except Exception as err:
+        _waiting(f"could not read {pick['player']}'s {pick['stat']} game log: {str(err)[:120]}")
+        raise
     games = log_["games"]
     start = _parse(pick["commence_time"])
     teams_ = {pick["home"], pick["away"]}
     if pick["sport"] == "nfl":
         sw = _nfl_week(pick)
-        hit = [g for g in games if sw and (g.get("season"), g.get("week")) == sw]
+        if not sw:
+            _waiting(f"NFL schedule has no week for {pick['away']} @ {pick['home']}")
+            return None
+        hit = [g for g in games if (g.get("season"), g.get("week")) == sw]
     else:
         want = start.astimezone(ET).date()
         hit = []
@@ -365,6 +405,9 @@ def grade_prop(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
             if d and abs((d - want).days) <= 1 and g.get("opp") in teams_:
                 hit.append(g)
     if not hit:
+        last = max((d for d in (_to_date(g.get("date")) for g in games) if d), default=None)
+        _waiting(f"no {pick['stat'].replace('_', ' ')} row for {pick['player']} in the game log yet"
+                 + (f" (latest game logged: {last})" if last else " (no games in the log)"))
         return None  # not in the log yet (or the player did not play)
     if len(hit) > 1:
         return "void", 0.0, "two games against the same opponent that day; not graded"
@@ -374,34 +417,100 @@ def grade_prop(pick: dict[str, Any]) -> tuple[str, float, str | None] | None:
     return _result(g["value"], pick["point"], pick["selection"]), float(g["value"]), None
 
 
+def _attempt(p: dict[str, Any]) -> tuple[tuple[str, float, str | None] | None, str | None]:
+    """Try to grade one pick: (result, None) when graded, (None, reason) when it is still waiting."""
+    _why.set(None)
+    try:
+        res = grade_game(p) if p["kind"] == "game" else grade_prop(p)
+    except Exception as err:  # source down, player not found: try again next time
+        res = None
+        if _why.get() is None:
+            _waiting(f"grading failed: {str(err)[:140]}")
+    return res, (None if res else _why.get() or "no result found yet")
+
+
+def _ready(p: dict[str, Any], now: datetime) -> tuple[bool, str | None]:
+    """Is the game over, as far as we can tell? ESPN saying "final" lets a pick be graded early; without it we
+    wait the old fixed time. A game ESPN still shows in progress is never graded (a live stat line is not final)."""
+    start = _parse(p["commence_time"])
+    sport = p["sport"]
+    if now < start + timedelta(hours=EARLIEST_HOURS[sport]):
+        return False, None
+    _why.set(None)
+    g = _find_final(p)
+    if g is not None and not g.get("completed"):
+        return False, f"ESPN still shows {p['event']} in progress ({g.get('status') or 'not final'})"
+    if g is None and now < start + timedelta(hours=MIN_HOURS_TO_GRADE[sport]):
+        return False, None
+    return True, None
+
+
 def grade_pending(now: datetime | None = None) -> dict[str, int]:
-    """Grade every pick whose game should be over. Picks that can't be graded 72 hours after the start are voided
-    (and shown as void), never silently dropped."""
+    """Grade every pick whose game is over. Picks that can't be graded 72 hours after the start are voided
+    (and shown as void), never silently dropped. A pick that has to wait records why in its grade note."""
     now = now or _now()
     out = {"graded": 0, "void": 0, "waiting": 0}
-    for p in db.list_picks("result='pending'", order="commence_time"):
-        start = _parse(p["commence_time"])
-        if now < start + timedelta(hours=MIN_HOURS_TO_GRADE[p["sport"]]):
-            continue
-        res = None
-        try:
-            res = grade_game(p) if p["kind"] == "game" else grade_prop(p)
-        except Exception as err:  # source down, player not found: try again next time
-            log.info("tracker: could not grade pick %s: %s", p["id"], err)
-        ch: dict[str, Any] = {}
-        if res is None:
-            if now < start + VOID_AFTER:
-                out["waiting"] += 1
+    token = _memo.set({})
+    try:
+        for p in db.list_picks("result='pending'", order="commence_time"):
+            start = _parse(p["commence_time"])
+            ready, reason = _ready(p, now)
+            if not ready and now < start + VOID_AFTER:
+                if reason:
+                    out["waiting"] += 1
+                    note = f"waiting: {reason}"[:240]
+                    if note != p.get("grade_note"):
+                        db.update_pick(p["id"], {"grade_note": note})
                 continue
-            res = ("void", 0.0, "no final result was available after 72 hours")
-        result, actual, note = res
-        ch.update(result=result, actual=actual, units=units_for(p["price"], result), graded_at=_iso(now),
-                  grade_note=note)
-        if not p["close_at"]:
-            ch.update(close_at=_iso(now), close_note="closing line was not captured")
-        db.update_pick(p["id"], ch)
-        out["void" if result == "void" else "graded"] += 1
+            res, reason2 = (None, reason) if not ready else _attempt(p)
+            reason = reason2 or reason
+            ch: dict[str, Any] = {}
+            if res is None:
+                if now < start + VOID_AFTER:
+                    out["waiting"] += 1
+                    note = f"waiting: {reason}"[:240]
+                    if note != p.get("grade_note"):
+                        db.update_pick(p["id"], {"grade_note": note})   # shows as the tooltip on the public Result cell
+                    if now >= start + timedelta(hours=MIN_HOURS_TO_GRADE[p["sport"]] + 6):
+                        log.warning("tracker: pick %s (%s) still ungraded %dh after the start: %s", p["id"],
+                                    p["event"], (now - start).total_seconds() // 3600, reason)
+                    continue
+                res = ("void", 0.0, "no final result was available after 72 hours" + (f" ({reason})" if reason else ""))
+            result, actual, note = res
+            ch.update(result=result, actual=actual, units=units_for(p["price"], result), graded_at=_iso(now),
+                      grade_note=note)
+            if not p["close_at"]:
+                ch.update(close_at=_iso(now), close_note="closing line was not captured")
+            db.update_pick(p["id"], ch)
+            out["void" if result == "void" else "graded"] += 1
+    finally:
+        _memo.reset(token)
     return out
+
+
+def pending_report(now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every pending pick whose game should be over, with what it is waiting for. Changes nothing."""
+    now = now or _now()
+    rows = []
+    token = _memo.set({})
+    try:
+        for p in db.list_picks("result='pending'", order="commence_time"):
+            start = _parse(p["commence_time"])
+            if now < start + timedelta(hours=EARLIEST_HOURS[p["sport"]]):
+                continue
+            ready, reason = _ready(p, now)
+            res = None
+            if ready:
+                res, reason = _attempt(p)
+            elif reason is None:
+                reason = "ESPN has not marked the game final yet"
+            rows.append({"id": p["id"], "sport": p["sport"], "event": p["event"], "player": p["player"],
+                         "stat": p["stat"], "selection": p["selection"], "point": p["point"], "start": p["commence_time"],
+                         "hours_since_start": round((now - start).total_seconds() / 3600, 1),
+                         "would_grade": None if res is None else res[0], "reason": reason})
+    finally:
+        _memo.reset(token)
+    return rows
 
 
 # ------------------------------------------------------------------ 4. what the public page shows
