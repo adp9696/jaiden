@@ -250,6 +250,16 @@ def me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return _me(user)
 
 
+@app.get("/api/options")
+def options() -> dict[str, Any]:
+    """The choices behind every dropdown in the profile and bet forms (public: the track record page uses the books)."""
+    from jaiden import books
+    from jaiden.data import teams
+    return {"books": books.BOOKS, "sports": list(config.SPORTS), "focus": list(db.FOCUS_OPTIONS),
+            "teams": {s: [{"code": c, "name": v[0]} for c, v in sorted(t.items(), key=lambda kv: kv[1][0])]
+                      for s, t in teams.TEAMS.items()}}
+
+
 @app.get("/api/plans")
 def plan_list() -> list[dict[str, Any]]:
     return plans.public_plans()

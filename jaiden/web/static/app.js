@@ -412,7 +412,7 @@ async function loadBets() {
     (bets.length ? bets.map((b) => `<tr>
       <td>${esc(b.placed_at.slice(0, 10))}</td><td>${esc(b.event)}</td>
       <td>${b.player ? `${esc(b.player)} ` : ""}<b>${esc(b.selection)}</b> ${b.line ?? ""}<span class="mk">${esc(b.stat ? b.stat.replace(/_/g, " ") : b.market)}</span></td>
-      <td class="n">${b.odds > 0 ? "+" : ""}${b.odds}</td><td class="n">$${b.stake}</td><td>${esc(b.book || "")}</td>
+      <td class="n">${b.odds > 0 ? "+" : ""}${b.odds}</td><td class="n">$${b.stake}</td><td>${b.book ? bookLabel(b.book) : ""}</td>
       <td class="n">${b.closing_odds ?? "-"}</td>
       <td>${b.result === "pending" ? `${b.grade_note ? `<span class="sub" title="${esc(b.grade_note)}">${b.home ? "auto " : ""}</span>` : ""}<select data-settle="${b.id}" aria-label="Settle bet"><option value="">pending</option><option>win</option><option>loss</option><option>push</option><option>void</option></select>` : `<span class="res ${esc(b.result)}">${esc(b.result)}</span>`}</td>
       <td class="n ${(b.profit || 0) > 0 ? "pos" : (b.profit || 0) < 0 ? "neg" : ""}">${b.profit == null ? "" : (b.profit >= 0 ? "+" : "") + b.profit}</td>
@@ -497,6 +497,7 @@ async function loadGames() {
   sel.innerHTML = betGames.length
     ? betGames.map((g, i) => `<option value="${i}">${esc(g.away)} @ ${esc(g.home)} · ${esc(gameTime(g.start))}</option>`).join("")
     : `<option value="">No upcoming ${sport.toUpperCase()} games today or tomorrow</option>`;
+  window.booksReady.then((o) => { const b = $("#bfBook"); if (b.options.length < 2) b.innerHTML = `<option value="">Choose…</option>` + o.books.map((x) => `<option value="${x.key}">${esc(x.name)}</option>`).join(""); });
   $("#bfStat").innerHTML = PROP_STATS[sport].map((s) => `<option value="${s}">${s.replace(/_/g, " ")}</option>`).join("");
   syncBetForm();
 }
@@ -532,22 +533,84 @@ $("#betForm").addEventListener("submit", async (e) => {
 });
 
 /* ---------------- profile ---------------- */
-const LIST_FIELDS = ["sports", "books", "focus", "favorite_teams"];
 const NUM_FIELDS = ["bankroll", "unit_size", "kelly_fraction", "min_edge_pct"];
+
+/* A multi-select dropdown: a button showing what is chosen, a searchable checklist underneath. `options` are
+   {value, label, icon (html), group, hint}. get() returns the chosen values. */
+function multiSelect(root, { options, selected = [], placeholder = "Select…", search = true, noun = "selected" }) {
+  const chosen = new Set(selected);
+  const uid = "ms" + Math.random().toString(36).slice(2, 7);
+  root.classList.add("ms");
+  root.innerHTML = `<button type="button" class="ms-btn" aria-haspopup="listbox" aria-expanded="false"><span class="ms-val"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="ms-panel" hidden>${search ? `<input class="ms-search" type="search" placeholder="Search" aria-label="Search">` : ""}
+      <div class="ms-list" role="listbox" aria-multiselectable="true" id="${uid}"></div>
+      <div class="ms-foot"><button type="button" data-all>Select all</button><button type="button" data-none>Clear</button></div></div>`;
+  const btn = $(".ms-btn", root), panel = $(".ms-panel", root), list = $(".ms-list", root), val = $(".ms-val", root);
+  const label = (v) => options.find((o) => o.value === v);
+  function summary() {
+    const vals = [...chosen];
+    val.innerHTML = vals.length
+      ? (vals.length <= 4 ? vals.map((v) => `<span class="ms-chip">${label(v)?.icon || ""}${esc(label(v)?.label || v)}</span>`).join("")
+        : `<span class="ms-count">${vals.length} ${noun}</span>`)
+      : `<span class="ms-ph">${esc(placeholder)}</span>`;
+  }
+  function paint() {
+    const q = (($(".ms-search", root)?.value) || "").toLowerCase().trim();
+    let lastGroup = null, html = "";
+    for (const o of options) {
+      if (q && !(o.label + " " + (o.hint || "") + " " + (o.group || "")).toLowerCase().includes(q)) continue;
+      if (o.group && o.group !== lastGroup) { html += `<div class="ms-group">${esc(o.group)}</div>`; lastGroup = o.group; }
+      html += `<label class="ms-opt" role="option" aria-selected="${chosen.has(o.value)}"><input type="checkbox" value="${esc(o.value)}"${chosen.has(o.value) ? " checked" : ""}>
+        <span class="ms-ico">${o.icon || ""}</span><span class="ms-name">${esc(o.label)}</span>${o.hint ? `<span class="ms-hint">${esc(o.hint)}</span>` : ""}</label>`;
+    }
+    list.innerHTML = html || `<div class="ms-empty">No matches</div>`;
+  }
+  const setOpen = (open) => { panel.hidden = !open; btn.setAttribute("aria-expanded", String(open)); if (open) { paint(); $(".ms-search", root)?.focus(); } };
+  btn.addEventListener("click", () => setOpen(panel.hidden));
+  list.addEventListener("change", (e) => {
+    const cb = e.target.closest("input[type=checkbox]"); if (!cb) return;
+    cb.checked ? chosen.add(cb.value) : chosen.delete(cb.value);
+    cb.closest(".ms-opt").setAttribute("aria-selected", String(cb.checked)); summary();
+  });
+  $(".ms-search", root)?.addEventListener("input", paint);
+  $("[data-all]", root).addEventListener("click", () => { options.forEach((o) => chosen.add(o.value)); paint(); summary(); });
+  $("[data-none]", root).addEventListener("click", () => { chosen.clear(); paint(); summary(); });
+  root.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); } });
+  document.addEventListener("click", (e) => { if (!panel.hidden && !root.contains(e.target)) setOpen(false); });
+  summary();
+  return { get: () => [...chosen], set: (vals) => { chosen.clear(); vals.forEach((v) => chosen.add(v)); summary(); } };
+}
+
+let opts = null, pickers = {};
 async function loadProfileForm() {
-  profile = await api("/api/profile");
+  const [prof, o] = await Promise.all([api("/api/profile"), window.booksReady]);
+  profile = prof; opts = o;
   const form = $("#profileForm");
   for (const [k, v] of Object.entries(profile)) {
     const el = form.elements[k];
-    if (el) el.value = Array.isArray(v) ? v.join(", ") : v ?? "";
+    if (el && !Array.isArray(v)) {
+      if (k === "kelly_fraction" && ![...el.options].some((x) => Number(x.value) === Number(v))) el.add(new Option(`Custom (${v})`, String(v)));
+      el.value = v ?? "";
+    }
+  }
+  const upper = (s) => s.toUpperCase();
+  const defs = {
+    books: ["#msBooks", o.books.map((b) => ({ value: b.key, label: b.name, icon: bookBadge(b.key), hint: b.pick ? "Jaiden picks here" : "" })), "Choose your sportsbooks", "books"],
+    sports: ["#msSports", o.sports.map((s) => ({ value: s, label: upper(s) })), "Choose leagues", "leagues"],
+    focus: ["#msFocus", o.focus.map((f) => ({ value: f, label: f[0].toUpperCase() + f.slice(1) })), "Choose what you bet", "selected"],
+    favorite_teams: ["#msTeams", o.sports.flatMap((s) => (o.teams[s] || []).map((t) => ({ value: t.code, label: t.name, group: upper(s), hint: t.code }))), "Choose teams", "teams"],
+  };
+  for (const [k, [sel, options, ph, noun]] of Object.entries(defs)) {
+    if (pickers[k]) { pickers[k].set(profile[k] || []); continue; }
+    pickers[k] = multiSelect($(sel), { options, selected: profile[k] || [], placeholder: ph, noun, search: options.length > 8 });
   }
 }
 $("#profileForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target).entries());
-  for (const k of LIST_FIELDS) f[k] = f[k].split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   for (const k of NUM_FIELDS) f[k] = Number(f[k]);
-  f.favorite_teams = f.favorite_teams.map((s) => s.toUpperCase());
+  for (const k of Object.keys(pickers)) f[k] = pickers[k].get();
   profile = await api("/api/profile", { method: "PUT", body: JSON.stringify(f) });
   renderGreeting();
   toast("Profile saved");

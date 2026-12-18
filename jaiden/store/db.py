@@ -192,10 +192,36 @@ CREATE TABLE IF NOT EXISTS api_usage (
 );
 """
 
+FOCUS_OPTIONS = ("sides", "totals", "props", "futures", "live")
+
+
+def clean_profile(data: dict[str, Any]) -> dict[str, Any]:
+    """Make the preference lists mean the same thing to the form, the agent and the matching code."""
+    from jaiden import books, config
+    from jaiden.data import teams
+
+    if "books" in data:
+        data["books"] = books.normalize_list(data["books"] if isinstance(data["books"], list) else [])
+    if "sports" in data:
+        data["sports"] = [s for s in dict.fromkeys(str(x).lower() for x in data["sports"] or []) if s in config.SPORTS]
+    if "focus" in data:
+        data["focus"] = [f for f in dict.fromkeys(str(x).lower() for x in data["focus"] or []) if f in FOCUS_OPTIONS]
+    if "favorite_teams" in data:
+        out: list[str] = []
+        for t in data["favorite_teams"] or []:
+            code = str(t).strip().upper()
+            if code not in {c for table in teams.TEAMS.values() for c in table}:
+                code = next((r for s in teams.TEAMS if (r := teams.resolve(s, str(t)))), "")
+            if code and code not in out:
+                out.append(code)
+        data["favorite_teams"] = out
+    return data
+
+
 DEFAULT_PROFILE: dict[str, Any] = {
     "name": "",
     "sports": ["nfl", "nba", "mlb", "nhl"],
-    "books": ["draftkings", "fanduel", "betmgm", "caesars"],
+    "books": ["draftkings", "fanduel", "betmgm", "williamhill_us"],
     "bankroll": 1000.0,
     "unit_size": 10.0,
     "kelly_fraction": 0.25,
@@ -263,6 +289,7 @@ def get_profile(user_id: str = "default") -> dict[str, Any]:
         data.update(json.loads(row["data"]))
         if sorted(data.get("sports") or []) == ["mlb", "nba", "nfl"]:  # saved before NHL existed: old default
             data["sports"] = list(DEFAULT_PROFILE["sports"])
+        data = clean_profile(data)      # old profiles stored typed names such as "caesars"
     return data
 
 
@@ -271,6 +298,7 @@ def update_profile(changes: dict[str, Any], user_id: str = "default") -> dict[st
     for k, v in changes.items():
         if k in DEFAULT_PROFILE and v is not None:
             data[k] = v
+    data = clean_profile(data)
     with connect() as c:
         c.execute(
             "INSERT INTO profile(user_id, data, updated_at) VALUES(?,?,?) "

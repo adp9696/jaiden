@@ -143,7 +143,7 @@
           <label id="bfLineWrap">Line<input name="line" id="bfLine" type="number" step="0.5" placeholder="-3.5 / 6.5"></label>
           <label>Odds<input name="odds" type="number" required placeholder="-110"></label>
           <label>Stake $<input name="stake" type="number" step="0.01" min="0.01" required></label>
-          <label>Sportsbook<input name="book" placeholder="draftkings"></label>
+          <label>Sportsbook<select name="book" id="bfBook"><option value="">Choose…</option></select></label>
           <button type="submit" class="primary">Save bet</button>
           <p class="hint" id="bfHint">Pick the game from the list and Jaiden grades the bet for you after it ends and tracks your closing-line value.</p>
         </form>
@@ -163,21 +163,21 @@
           <legend>You</legend>
           <label>Name<input name="name" placeholder="What should Jaiden call you?"></label>
           <label>State<input name="state" placeholder="e.g. NJ"></label>
-          <label>Sports<input name="sports" placeholder="nfl, nba, mlb, nhl"></label>
-          <label>Favorite teams<input name="favorite_teams" placeholder="KC, BOS"></label>
+          <div class="field"><span class="lbl">Sports</span><div class="ms" id="msSports"></div></div>
+          <div class="field"><span class="lbl">Favorite teams</span><div class="ms" id="msTeams"></div></div>
         </fieldset>
         <fieldset class="card">
           <legend>Bankroll and sizing</legend>
           <label>Bankroll $<input name="bankroll" type="number" step="1"></label>
           <label>Unit size $<input name="unit_size" type="number" step="1"></label>
-          <label>Kelly fraction<input name="kelly_fraction" type="number" step="0.05" min="0.05" max="1"></label>
+          <label>Kelly fraction<select name="kelly_fraction" id="kellySel"><option value="0.25">Quarter (0.25)</option><option value="0.5">Half (0.5)</option><option value="1">Full (1.0)</option></select></label>
           <label>Min edge %<input name="min_edge_pct" type="number" step="0.5"></label>
           <label>Risk tolerance<select name="risk_tolerance"><option>conservative</option><option>moderate</option><option>aggressive</option></select></label>
         </fieldset>
         <fieldset class="card">
           <legend>Books and focus</legend>
-          <label class="wide">Preferred sportsbooks<input name="books" placeholder="draftkings, fanduel"></label>
-          <label class="wide">Focus<input name="focus" placeholder="sides, totals, props"></label>
+          <div class="field wide"><span class="lbl">Sportsbooks you have accounts with</span><div class="ms" id="msBooks"></div></div>
+          <div class="field wide"><span class="lbl">Focus</span><div class="ms" id="msFocus"></div></div>
           <label class="wide">Notes<textarea name="notes" rows="3" placeholder="How you like to bet, what to avoid…"></textarea></label>
         </fieldset>
         <div class="form-actions"><button type="submit" class="primary">Save profile</button></div>
@@ -192,6 +192,7 @@
   <p class="pd-sub" id="plansSub">Paid plans start with a 7-day free trial. Cancel anytime.</p>
   <div class="pd-plans" id="pdPlans"></div>
 </dialog>
+<script src="/static/books.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
