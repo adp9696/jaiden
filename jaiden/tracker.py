@@ -101,6 +101,20 @@ def _eligible(c: dict[str, Any], kind: str) -> bool:
             and (c.get("books_in_market") or 0) >= config.TRACKER_MIN_BOOKS[kind])
 
 
+def _book_counts(now: datetime) -> dict[str, int]:
+    """Picks already made at each sportsbook today (Eastern day), so no one book fills the whole slate."""
+    day = now.astimezone(ET).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    counts: dict[str, int] = {}
+    for r in db.list_picks("created_at >= ?", (_iso(day),)):
+        counts[r["book"]] = counts.get(r["book"], 0) + 1
+    return counts
+
+
+def _has_room(book: str, counts: dict[str, int]) -> bool:
+    cap = config.TRACKER_MAX_PER_BOOK
+    return not cap or counts.get(book, 0) < cap
+
+
 def _pick_row(sport: str, kind: str, c: dict[str, Any], e: dict[str, Any], stat: str | None = None,
               model: dict[str, Any] | None = None) -> dict[str, Any]:
     commence = _parse(e.get("commence_time")) or _now()
@@ -136,11 +150,15 @@ def _game_picks(sport: str, now: datetime, budget: Budget) -> int:
                 found.append((max(cands, key=lambda c: c["ev_pct"]), e))
     found.sort(key=lambda t: -t[0]["ev_pct"])
     added = 0
-    for c, e in found[: config.TRACKER_MAX_PICKS["game"] * 2]:
+    counts = _book_counts(now)
+    for c, e in found:
         if added >= config.TRACKER_MAX_PICKS["game"]:
             break
+        if not _has_room(c["book"], counts):
+            continue
         if db.add_pick(_pick_row(sport, "game", c, e)):
             added += 1
+            counts[c["book"]] = counts.get(c["book"], 0) + 1
     return added
 
 
@@ -193,7 +211,7 @@ def _prop_picks(sport: str, now: datetime, budget: Budget) -> int:
         k = (e["id"], c["player"])
         if k not in best or c["ev_pct"] > best[k][0]["ev_pct"]:
             best[k] = (c, e)
-    ranked = sorted(best.values(), key=lambda t: -t[0]["ev_pct"])[: config.TRACKER_MAX_PICKS["prop"] * 3]
+    ranked = sorted(best.values(), key=lambda t: -t[0]["ev_pct"])[: config.TRACKER_MAX_PICKS["prop"] * 4]
     picks: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
     for c, e in ranked:
         try:
@@ -205,11 +223,15 @@ def _prop_picks(sport: str, now: datetime, budget: Budget) -> int:
             picks.append((c, e, m))
     picks.sort(key=lambda t: -(t[0]["ev_pct"] + t[2]["model_ev_pct"]))
     added = 0
+    counts = _book_counts(now)
     for c, e, m in picks:
         if added >= config.TRACKER_MAX_PICKS["prop"]:
             break
+        if not _has_room(c["book"], counts):
+            continue
         if db.add_pick(_pick_row(sport, "prop", c, e, stat=c["stat"], model=m)):
             added += 1
+            counts[c["book"]] = counts.get(c["book"], 0) + 1
     return added
 
 
@@ -553,6 +575,8 @@ def summary(recent: int = 150) -> dict[str, Any]:
     chain = db.verify_pick_chain()
     by_sport = {s: _block([r for r in rows if r["sport"] == s]) for s in config.SPORTS}
     by_kind = {k: _block([r for r in rows if r["kind"] == k]) for k in ("game", "prop")}
+    books = sorted({r["book"] for r in rows}, key=lambda b: -sum(r["book"] == b for r in rows))
+    by_book = {b: _block([r for r in rows if r["book"] == b]) for b in books}
     series, units, clv_sum, clv_n = [], 0.0, 0.0, 0
     daily: dict[str, dict[str, float]] = {}
     for r in sorted(rows, key=lambda r: r["commence_time"]):
@@ -573,16 +597,16 @@ def summary(recent: int = 150) -> dict[str, Any]:
                        "clv_avg": None if not clv_n else round(clv_sum / clv_n, 2)})
     shown = [{k: r[k] for k in ("id", "created_at", "sport", "kind", "event", "commence_time", "market", "player", "stat",
                                 "selection", "point", "book", "price", "fair_odds", "fair_source", "ev_pct", "model_prob",
-                                "model_ev_pct", "close_fair_prob", "clv_pct", "close_note", "result", "actual", "units",
+                                "model_ev_pct", "sample_n", "fair_prob", "close_fair_prob", "clv_pct", "close_note", "result", "actual", "units",
                                 "grade_note", "hash")} for r in reversed(rows[-recent:] if recent else [])]
     return {
         "since": rows[0]["created_at"] if rows else None,
-        "overall": _block(rows), "by_sport": by_sport, "by_kind": by_kind, "series": series, "recent": shown,
+        "overall": _block(rows), "by_sport": by_sport, "by_kind": by_kind, "by_book": by_book, "series": series, "recent": shown,
         "ledger": {"ok": chain["ok"], "picks": chain["picks"], "head": chain["head"]},
         "rules": {"stake": "1 unit flat", "game_min_ev_pct": config.TRACKER_MIN_EV["game"],
                   "prop_min_market_ev_pct": config.TRACKER_MIN_EV["prop_market"],
                   "prop_min_model_ev_pct": config.TRACKER_MIN_EV["prop_model"],
-                  "max_per_league": config.TRACKER_MAX_PICKS, "books": config.TRACKER_PICK_BOOKS,
+                  "max_per_league": config.TRACKER_MAX_PICKS, "max_per_book_per_day": config.TRACKER_MAX_PER_BOOK, "books": config.TRACKER_PICK_BOOKS,
                   "horizon_hours": config.TRACKER_HORIZON_HOURS},
     }
 

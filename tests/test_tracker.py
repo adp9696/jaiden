@@ -354,3 +354,24 @@ def test_audit_flags_a_graded_prop_whose_result_differs(monkeypatch):
     monkeypatch.setattr(tracker, "_player_log", lambda *a: {"games": [g]})
     out = tracker.audit_graded()
     assert out["checked"] == 1 and out["differences"][0]["now"] == "win"
+
+
+def test_one_book_cannot_fill_the_slate(monkeypatch):
+    monkeypatch.setattr(config, "ODDS_API_KEY", "k")
+    monkeypatch.setattr(config, "TRACKER_MAX_PER_BOOK", 2)
+    soon = lambda e: {**e, "commence_time": iso(NOW + timedelta(hours=5))}  # noqa: E731
+    monkeypatch.setattr(tracker.odds_api, "odds", lambda *a, **k: [soon(edge_event(f"g{i}", +105)) for i in range(4)])
+    monkeypatch.setattr(tracker.odds_api, "events", lambda sport: [])
+    tracker.generate(now=NOW, sports=("nba",))
+    assert len(db.list_picks()) == 2          # all four edges are at DraftKings; only two are taken
+    tracker.generate(now=NOW + timedelta(hours=1), sports=("nba",))
+    assert len(db.list_picks()) == 2          # the cap is per day, so a second run adds nothing
+
+
+def test_summary_breaks_results_down_by_book():
+    db.add_pick(pick(1))
+    db.add_pick(pick(2, book="hardrockbet", pick_key="e2|spreads|"))
+    s = tracker.summary()
+    assert set(s["by_book"]) == {"draftkings", "hardrockbet"} and s["by_book"]["hardrockbet"]["picks"] == 1
+    assert s["rules"]["max_per_book_per_day"] == config.TRACKER_MAX_PER_BOOK
+    assert "fair_prob" in s["recent"][0] and "sample_n" in s["recent"][0]
