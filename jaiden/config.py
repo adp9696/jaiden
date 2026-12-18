@@ -93,6 +93,7 @@ TRACKER_FAIR_BOOKS = ["pinnacle", "betonlineag"]
 TRACKER_HORIZON_HOURS = 30
 TRACKER_MIN_EV = {"game": 2.0, "prop_market": 1.0, "prop_model": 3.0}   # percent
 TRACKER_MAX_PER_BOOK = int(os.getenv("JAIDEN_TRACKER_MAX_PER_BOOK", "3"))   # picks per sportsbook per day (0 = no cap)
+USER_CLV_DAILY_CREDITS = int(os.getenv("JAIDEN_USER_CLV_DAILY_CREDITS", "150"))   # Odds API credits a day for users' closing lines
 TRACKER_MAX_PICKS = {"game": 5, "prop": 6}          # per league per daily run
 TRACKER_PRICE_RANGE = (-250, 300)                    # skip heavy favourites and long shots
 TRACKER_MIN_BOOKS = {"game": 4, "prop": 4}           # books quoting the market, so the fair line is meaningful

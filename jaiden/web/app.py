@@ -118,6 +118,10 @@ class BetIn(BaseModel):
     event_id: str | None = None
     commence_time: str | None = None
     notes: str | None = None
+    home: str | None = None
+    away: str | None = None
+    player: str | None = None
+    stat: str | None = None
 
 
 class SettleIn(BaseModel):
@@ -423,9 +427,60 @@ def bets(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     return db.list_bets(user["id"])
 
 
+def _check_bet(b: dict[str, Any]) -> None:
+    """Reject bets that could never be graded. Older free-text bets (no game attached) are still accepted."""
+    if b["stake"] <= 0 or b["stake"] > 1_000_000:
+        raise HTTPException(400, "stake must be more than 0")
+    if -100 < b["odds"] < 100:
+        raise HTTPException(400, "odds must be American odds like -110 or +150")
+    if not (b.get("home") and b.get("away")):
+        return
+    if b["sport"] not in config.SPORTS:
+        raise HTTPException(400, "unknown league")
+    m, sel = b["market"], b["selection"]
+    if m not in ("h2h", "spreads", "totals", "prop"):
+        raise HTTPException(400, "market must be moneyline, spread, total or prop")
+    if m in ("h2h", "spreads") and sel not in (b["home"], b["away"]):
+        raise HTTPException(400, "pick one of the two teams")
+    if m in ("totals", "prop") and sel not in ("Over", "Under"):
+        raise HTTPException(400, "pick Over or Under")
+    if m != "h2h" and b.get("line") is None:
+        raise HTTPException(400, "a line is required for this bet")
+    if m == "prop" and not (b.get("player") and b.get("stat") in config.TRACKER_PROPS.get(b["sport"], [])):
+        raise HTTPException(400, "choose a player and a stat for a prop")
+    if not b.get("commence_time"):
+        raise HTTPException(400, "pick the game from the list")
+
+
+@app.get("/api/games")
+def games(sport: str, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    """Games a user can bet on (today and tomorrow, Eastern), from ESPN's schedule."""
+    if sport not in config.SPORTS:
+        raise HTTPException(400, "unknown league")
+    from jaiden.data import espn, cache
+    today = datetime.now(tracker.ET).date()
+    seen: dict[str, dict[str, Any]] = {}
+    for d in (today, today + timedelta(days=1)):
+        try:
+            for g in espn.scoreboard(sport, d):
+                if not g.get("completed") and g.get("espn_id") not in seen:
+                    seen[g["espn_id"]] = g
+        except cache.SourceError:
+            continue
+    out = [{"id": g["espn_id"], "home": g["home"], "away": g["away"], "home_name": g.get("home_name"),
+            "away_name": g.get("away_name"), "start": g["date"]} for g in seen.values()]
+    return sorted(out, key=lambda g: g["start"] or "")
+
+
 @app.post("/api/bets")
 def add_bet(bet: BetIn, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"id": db.add_bet(bet.model_dump(exclude_none=True), user["id"])}
+    data = bet.model_dump(exclude_none=True)
+    _check_bet(data)
+    if data.get("home") and not data.get("event_id"):
+        eid = tracker.resolve_event_id(data["sport"], data["home"], data["away"], data.get("commence_time"))
+        if eid:
+            data["event_id"] = eid
+    return {"id": db.add_bet(data, user["id"]), "auto": bool(data.get("home"))}
 
 
 @app.post("/api/bets/{bet_id}/settle")

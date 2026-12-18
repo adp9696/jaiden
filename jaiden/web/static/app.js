@@ -406,14 +406,15 @@ async function loadBets() {
   $$("#perfTiles .tile").forEach((t, i) => (t.style.animationDelay = `${i * 40}ms`));
   countUp($("#perfTiles"));
   drawPL(bets);
+  drawInsights(perf.insights);
 
   $("#betsTable").innerHTML = `<thead><tr><th>Placed</th><th>Game</th><th>Bet</th><th>Odds</th><th>Stake</th><th>Book</th><th>Close</th><th>Result</th><th>P/L</th><th></th></tr></thead><tbody>` +
     (bets.length ? bets.map((b) => `<tr>
       <td>${esc(b.placed_at.slice(0, 10))}</td><td>${esc(b.event)}</td>
-      <td><b>${esc(b.selection)}</b> ${b.line ?? ""}<span class="mk">${esc(b.market)}</span></td>
+      <td>${b.player ? `${esc(b.player)} ` : ""}<b>${esc(b.selection)}</b> ${b.line ?? ""}<span class="mk">${esc(b.stat ? b.stat.replace(/_/g, " ") : b.market)}</span></td>
       <td class="n">${b.odds > 0 ? "+" : ""}${b.odds}</td><td class="n">$${b.stake}</td><td>${esc(b.book || "")}</td>
       <td class="n">${b.closing_odds ?? "-"}</td>
-      <td>${b.result === "pending" ? `<select data-settle="${b.id}" aria-label="Settle bet"><option value="">pending</option><option>win</option><option>loss</option><option>push</option><option>void</option></select>` : `<span class="res ${esc(b.result)}">${esc(b.result)}</span>`}</td>
+      <td>${b.result === "pending" ? `${b.grade_note ? `<span class="sub" title="${esc(b.grade_note)}">${b.home ? "auto " : ""}</span>` : ""}<select data-settle="${b.id}" aria-label="Settle bet"><option value="">pending</option><option>win</option><option>loss</option><option>push</option><option>void</option></select>` : `<span class="res ${esc(b.result)}">${esc(b.result)}</span>`}</td>
       <td class="n ${(b.profit || 0) > 0 ? "pos" : (b.profit || 0) < 0 ? "neg" : ""}">${b.profit == null ? "" : (b.profit >= 0 ? "+" : "") + b.profit}</td>
       <td><button class="secondary" data-del="${b.id}" title="Delete bet" aria-label="Delete bet">✕</button></td></tr>`).join("")
       : `<tr class="empty-row"><td colspan="10">No bets yet. Log one above, or tell Jaiden "log 1 unit on KC -3 at -110".</td></tr>`) + "</tbody>";
@@ -428,6 +429,16 @@ async function loadBets() {
     await api(`/api/bets/${b.dataset.del}`, { method: "DELETE" });
     loadBets();
   }));
+}
+
+function drawInsights(ins) {
+  const el = $("#insights");
+  if (!ins || (!ins.leaks.length && !ins.strengths.length)) { el.hidden = true; return; }
+  const line = (r) => `<li><b>${esc(r.name)}</b> <span class="sub">(${esc(r.kind)}, ${r.bets} bets)</span> ROI ${r.roi_pct == null ? "-" : (r.roi_pct > 0 ? "+" : "") + r.roi_pct.toFixed(1) + "%"}${r.avg_clv_pct == null ? "" : `, CLV ${r.avg_clv_pct > 0 ? "+" : ""}${r.avg_clv_pct.toFixed(1)}%`}</li>`;
+  el.hidden = false;
+  el.innerHTML = `<div class="card-head"><h2>Where you win and where you leak</h2><span class="sub">groups of ${ins.min_bets}+ bets</span></div>
+    <div class="ins-grid">${ins.strengths.length ? `<div><h3 class="pos">Working</h3><ul>${ins.strengths.map(line).join("")}</ul></div>` : ""}
+    ${ins.leaks.length ? `<div><h3 class="neg">Leaking</h3><ul>${ins.leaks.map(line).join("")}</ul></div>` : ""}</div>`;
 }
 
 function drawPL(bets) {
@@ -473,14 +484,50 @@ function drawPL(bets) {
   });
 }
 
+/* log a bet: the game comes from the schedule so Jaiden can grade it and capture the closing line */
+const PROP_STATS = { nba: ["points", "rebounds", "assists", "threes"], nfl: ["passing_yards", "rushing_yards", "receiving_yards", "receptions"],
+  mlb: ["strikeouts", "hits", "total_bases"], nhl: ["shots_on_goal", "points", "saves"] };
+let betGames = [];
+const gameTime = (iso) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }) + " ET";
+
+async function loadGames() {
+  const sport = $("#bfSport").value, sel = $("#bfGame");
+  sel.innerHTML = `<option value="">Loading games…</option>`;
+  try { betGames = await api(`/api/games?sport=${sport}`); } catch { betGames = []; }
+  sel.innerHTML = betGames.length
+    ? betGames.map((g, i) => `<option value="${i}">${esc(g.away)} @ ${esc(g.home)} · ${esc(gameTime(g.start))}</option>`).join("")
+    : `<option value="">No upcoming ${sport.toUpperCase()} games today or tomorrow</option>`;
+  $("#bfStat").innerHTML = PROP_STATS[sport].map((s) => `<option value="${s}">${s.replace(/_/g, " ")}</option>`).join("");
+  syncBetForm();
+}
+function syncBetForm() {
+  const g = betGames[Number($("#bfGame").value)], m = $("#bfMarket").value;
+  const sides = m === "totals" || m === "prop" ? ["Over", "Under"] : g ? [g.away, g.home] : [];
+  $("#bfSide").innerHTML = sides.map((s) => `<option>${esc(s)}</option>`).join("");
+  $$("#betForm [data-prop]").forEach((el) => { el.hidden = m !== "prop"; });
+  $("#bfPlayer").required = m === "prop";
+  $("#bfLineWrap").hidden = m === "h2h";
+  $("#bfLine").required = m !== "h2h";
+  $("#bfLine").placeholder = m === "spreads" ? "-3.5 (that team's line)" : "6.5";
+}
+$("#bfSport").addEventListener("change", loadGames);
+$("#bfGame").addEventListener("change", syncBetForm);
+$("#bfMarket").addEventListener("change", syncBetForm);
+$("#betForm").closest("details").addEventListener("toggle", (e) => { if (e.target.open && !betGames.length) loadGames(); });
+
 $("#betForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const f = Object.fromEntries(new FormData(e.target).entries());
-  const bet = { ...f, odds: Number(f.odds), stake: Number(f.stake), line: f.line === "" ? null : Number(f.line) };
+  const f = Object.fromEntries(new FormData(e.target).entries()), g = betGames[Number(f.game)];
+  if (!g) { toast("Pick a game first"); return; }
+  const bet = { sport: f.sport, event: `${g.away} @ ${g.home}`, home: g.home, away: g.away, commence_time: g.start, market: f.market,
+    selection: f.selection, odds: Number(f.odds), stake: Number(f.stake), book: f.book,
+    line: f.market === "h2h" || f.line === "" ? null : Number(f.line) };
+  if (f.market === "prop") { bet.player = f.player.trim(); bet.stat = f.stat; }
   for (const k of Object.keys(bet)) if (bet[k] === "" || bet[k] === null) delete bet[k];
-  await api("/api/bets", { method: "POST", body: JSON.stringify(bet) });
+  try { await api("/api/bets", { method: "POST", body: JSON.stringify(bet) }); } catch (err) { toast(err.message); return; }
   e.target.reset();
-  toast("Bet logged");
+  loadGames();
+  toast("Bet logged. Jaiden will grade it after the game.");
   loadBets();
 });
 

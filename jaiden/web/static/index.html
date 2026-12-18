@@ -134,17 +134,21 @@
       <details class="card log-bet">
         <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Log a bet</summary>
         <form class="bet-form" id="betForm">
-          <label>League<select name="sport"><option>nfl</option><option>nba</option><option>mlb</option><option>nhl</option></select></label>
-          <label>Game<input name="event" required placeholder="KC @ BUF"></label>
-          <label>Market<select name="market"><option value="spreads">Spread</option><option value="totals">Total</option><option value="h2h">Moneyline</option><option value="prop">Prop</option></select></label>
-          <label>Selection<input name="selection" required placeholder="KC / Over / Brunson Over"></label>
-          <label>Line<input name="line" type="number" step="0.5"></label>
+          <label>League<select name="sport" id="bfSport"><option value="nhl">NHL</option><option value="nba">NBA</option><option value="nfl">NFL</option><option value="mlb">MLB</option></select></label>
+          <label class="wide">Game<select name="game" id="bfGame" required><option value="">Loading games…</option></select></label>
+          <label>Bet type<select name="market" id="bfMarket"><option value="h2h">Moneyline</option><option value="spreads">Spread</option><option value="totals">Total</option><option value="prop">Player prop</option></select></label>
+          <label>Side<select name="selection" id="bfSide" required></select></label>
+          <label data-prop hidden>Player<input name="player" id="bfPlayer" placeholder="Jalen Brunson"></label>
+          <label data-prop hidden>Stat<select name="stat" id="bfStat"></select></label>
+          <label id="bfLineWrap">Line<input name="line" id="bfLine" type="number" step="0.5" placeholder="-3.5 / 6.5"></label>
           <label>Odds<input name="odds" type="number" required placeholder="-110"></label>
-          <label>Stake $<input name="stake" type="number" step="0.01" required></label>
-          <label>Book<input name="book" placeholder="draftkings"></label>
+          <label>Stake $<input name="stake" type="number" step="0.01" min="0.01" required></label>
+          <label>Sportsbook<input name="book" placeholder="draftkings"></label>
           <button type="submit" class="primary">Save bet</button>
+          <p class="hint" id="bfHint">Pick the game from the list and Jaiden grades the bet for you after it ends and tracks your closing-line value.</p>
         </form>
       </details>
+      <div class="card insights" id="insights" hidden></div>
       <div class="card table-card"><div class="table-wrap"><table class="bets" id="betsTable"></table></div></div>
     </section>
 

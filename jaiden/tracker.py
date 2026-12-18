@@ -646,3 +646,119 @@ def audit_graded(limit: int = 300) -> dict[str, Any]:
     finally:
         _memo.reset(token)
     return {"checked": len(rows), "could_not_recheck": errors, "differences": diffs}
+
+
+# ------------------------------------------------------------------ users' own bets
+def bet_as_pick(b: dict[str, Any]) -> dict[str, Any] | None:
+    """A logged bet in the shape the grader and closing-line code use, or None when it has no game attached."""
+    if not (b.get("home") and b.get("away") and b.get("commence_time")):
+        return None
+    prop = b["market"] == "prop"
+    market = b["market"]
+    if prop:
+        market = odds_api.PROP_MARKETS.get(b["sport"], {}).get(b.get("stat") or "")
+        if not market or not b.get("player"):
+            return None
+    if b["market"] in ("totals", "prop") and b.get("line") is None:
+        return None
+    if b["market"] == "spreads" and b.get("line") is None:
+        return None
+    return {"kind": "prop" if prop else "game", "sport": b["sport"], "event": b["event"], "event_id": b.get("event_id"),
+            "home": b["home"], "away": b["away"], "commence_time": b["commence_time"], "market": market,
+            "player": b.get("player") if prop else None, "stat": b.get("stat") if prop else None,
+            "selection": b["selection"], "point": b.get("line"), "price": b["odds"]}
+
+
+def grade_user_bets(now: datetime | None = None) -> dict[str, int]:
+    """Settle users' open bets from final results (same sources and rules as the track record)."""
+    now = now or _now()
+    out = {"graded": 0, "void": 0, "waiting": 0}
+    token = _memo.set({})
+    try:
+        for b in db.pending_bets_all():
+            p = bet_as_pick(b)
+            if p is None or b["sport"] not in EARLIEST_HOURS:
+                continue
+            start = _parse(p["commence_time"])
+            if not start:
+                continue
+            ready, reason = _ready(p, now)
+            res = None
+            if ready:
+                res, reason = _attempt(p)
+            if res is None:
+                if now >= start + VOID_AFTER:
+                    res = ("void", 0.0, "no final result was available after 72 hours")
+                else:
+                    out["waiting"] += 1
+                    note = f"waiting: {reason}"[:240] if reason else None
+                    if note and note != b.get("grade_note"):
+                        db.update_bet(b["id"], {"grade_note": note}, b["user_id"])
+                    continue
+            result, actual, note = res
+            db.update_bet(b["id"], {"result": result, "profit": om.profit(b["odds"], b["stake"], result),
+                                    "grade_note": note}, b["user_id"])
+            out["void" if result == "void" else "graded"] += 1
+    finally:
+        _memo.reset(token)
+    return out
+
+
+def resolve_event_id(sport: str, home: str, away: str, commence: str | None) -> str | None:
+    """The Odds API event id for a game (free endpoint), so its closing line can be captured later."""
+    if not config.ODDS_API_KEY:
+        return None
+    start = _parse(commence)
+    try:
+        for e in odds_api.events(sport):
+            when = _parse(e.get("commence_time"))
+            if e.get("home") == home and e.get("away") == away and (not start or not when or abs(when - start) < timedelta(hours=6)):
+                return e["id"]
+    except cache.SourceError:
+        pass
+    return None
+
+
+def _clv_credits_left(cost: int, now: datetime) -> bool:
+    used = (db.cache_get(f"userclv:{now.astimezone(ET).date()}") or 0)
+    return used + cost <= config.USER_CLV_DAILY_CREDITS
+
+
+def _clv_credits_spend(cost: int, now: datetime) -> None:
+    key = f"userclv:{now.astimezone(ET).date()}"
+    db.cache_set(key, (db.cache_get(key) or 0) + cost, 2 * 86400)
+
+
+def capture_user_closing(now: datetime | None = None) -> int:
+    """For users' open bets about to start, store the no-vig closing price of their side (for CLV). One fetch per
+    event is shared by every user, and a daily credit cap keeps the cost bounded."""
+    if not config.ODDS_API_KEY:
+        return 0
+    now = now or _now()
+    lo, hi = now - CLOSE_WINDOW_AFTER, now + CLOSE_WINDOW_BEFORE
+    groups: dict[tuple[str, str], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    for b in db.pending_bets_all():
+        p = bet_as_pick(b)
+        start = _parse(b.get("commence_time"))
+        if p is None or not b.get("event_id") or b.get("closing_odds") is not None or b.get("close_fair_prob") is not None \
+                or not start or not lo < start <= hi:
+            continue
+        groups.setdefault((b["sport"], b["event_id"]), []).append((b, p))
+    budget, done = Budget(), 0
+    for (sport, event_id), items in groups.items():
+        markets = sorted({p["market"] for _, p in items})
+        if not budget.ok(len(markets), daily=False) or not _clv_credits_left(len(markets), now):
+            continue
+        try:
+            e = odds_api.event_odds(sport, event_id, ",".join(markets), books_csv=_books_csv(), ttl=60)
+        except cache.SourceError as err:
+            log.warning("tracker: closing odds for bet event %s failed: %s", event_id, err)
+            continue
+        _clv_credits_spend(len(markets), now)
+        for b, p in items:
+            fair = _closing_fair(e, p)
+            if fair and 0 < fair < 1:
+                db.update_bet(b["id"], {"close_fair_prob": round(fair, 4), "closing_odds": om.prob_to_american(fair),
+                                        "closing_line": p["point"]}, b["user_id"])
+                done += 1
+    return done

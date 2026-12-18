@@ -147,6 +147,9 @@ def settle_bet(bet_id: int, result: str, closing_odds: int | None = None, closin
     return {"settled": db.update_bet(bet_id, changes, user_id)}
 
 
+MIN_SEGMENT = 10   # bets in a group before it is called a strength or a leak
+
+
 @tool("my_performance",
       "The user's betting results: record, profit, ROI, average closing-line value (the best predictor of long-run "
       "skill), % of bets that beat the close, and breakdowns by sport, market, book and odds range. Also lists open bets.",
@@ -183,8 +186,29 @@ def my_performance(user_id: str = "default") -> dict[str, Any]:
         o = b["odds"]
         return "fav -150 or shorter" if o <= -150 else "-149 to +149" if o < 150 else "+150 to +299" if o < 300 else "+300 or longer"
 
+    def insights() -> dict[str, Any]:
+        """Where the money is won and lost. Only segments with enough bets to mean something are named."""
+        segs: list[tuple[str, str, dict[str, Any]]] = []
+        for label, key in (("league", lambda b: b["sport"]), ("market", lambda b: b["market"]),
+                           ("book", lambda b: b["book"] or "unknown"), ("odds", odds_band),
+                           ("side", lambda b: "favorites" if b["odds"] < 0 else "underdogs")):
+            groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for b in settled:
+                groups[str(key(b))].append(b)
+            segs += [(label, k, agg(v)) for k, v in groups.items() if len([r for r in v if r["result"] != "void"]) >= MIN_SEGMENT]
+        leaks = [s for s in segs if (s[2]["roi_pct"] is not None and s[2]["roi_pct"] < -5)
+                 or (s[2]["clv_sample"] >= MIN_SEGMENT and (s[2]["avg_clv_pct"] or 0) < -1)]
+        leaks.sort(key=lambda s: s[2]["roi_pct"] if s[2]["roi_pct"] is not None else 0)
+        best = sorted((s for s in segs if (s[2]["roi_pct"] or 0) > 0), key=lambda s: -(s[2]["roi_pct"] or 0))
+
+        def row(s: tuple[str, str, dict[str, Any]]) -> dict[str, Any]:
+            return {"kind": s[0], "name": s[1], "bets": s[2]["bets"], "roi_pct": s[2]["roi_pct"],
+                    "avg_clv_pct": s[2]["avg_clv_pct"], "profit": s[2]["profit"]}
+
+        return {"min_bets": MIN_SEGMENT, "leaks": [row(s) for s in leaks[:3]], "strengths": [row(s) for s in best[:3]]}
+
     return {
-        "overall": agg(settled),
+        "overall": agg(settled), "insights": insights(),
         "by_sport": by(lambda b: b["sport"]), "by_market": by(lambda b: b["market"]),
         "by_book": by(lambda b: b["book"] or "unknown"), "by_odds_band": by(odds_band),
         "open_bets": [{k: b[k] for k in ("id", "event", "market", "selection", "line", "odds", "stake", "book")} for b in pending],

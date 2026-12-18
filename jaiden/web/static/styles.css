@@ -352,6 +352,14 @@ button.secondary:hover { color: var(--text); }
 .log-bet[open] summary { margin-bottom: 16px; }
 .log-bet[open] .bet-form { animation: rise .25s var(--ease); }
 .bet-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; align-items: end; }
+.bet-form label.wide { grid-column: span 2; }
+.bet-form [hidden] { display: none; }
+.bet-form .hint { grid-column: 1 / -1; margin: 0; color: var(--text-3); font-size: 13px; }
+.insights { margin-bottom: 16px; }
+.ins-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.ins-grid h3 { margin: 0 0 6px; font-size: 14px; }
+.ins-grid ul { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 4px; }
+@media (max-width: 560px) { .bet-form label.wide { grid-column: auto; } }
 .table-card { padding: 0; overflow: hidden; }
 .table-wrap { overflow-x: auto; }
 table.bets { width: 100%; border-collapse: collapse; font-size: 14px; }

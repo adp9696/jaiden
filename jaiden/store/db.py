@@ -231,6 +231,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN billing_interval TEXT")
     if "cost_cents" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage)")}:
         conn.execute("ALTER TABLE usage ADD COLUMN cost_cents INTEGER")
+    bcols = {r["name"] for r in conn.execute("PRAGMA table_info(bets)")}
+    for col, typ in (("player", "TEXT"), ("stat", "TEXT"), ("home", "TEXT"), ("away", "TEXT"),
+                     ("close_fair_prob", "REAL"), ("grade_note", "TEXT")):
+        if col not in bcols:
+            conn.execute(f"ALTER TABLE bets ADD COLUMN {col} {typ}")
 
 
 @contextmanager
@@ -279,6 +284,7 @@ def update_profile(changes: dict[str, Any], user_id: str = "default") -> dict[st
 BET_FIELDS = (
     "sport", "event", "event_id", "commence_time", "market", "selection", "line", "odds",
     "stake", "book", "closing_odds", "closing_line", "result", "profit", "notes",
+    "player", "stat", "home", "away", "close_fair_prob", "grade_note",
 )
 
 
@@ -308,6 +314,12 @@ def delete_bet(bet_id: int, user_id: str = "default") -> bool:
     with connect() as c:
         cur = c.execute("DELETE FROM bets WHERE id=? AND user_id=?", (bet_id, user_id))
         return cur.rowcount > 0
+
+
+def pending_bets_all() -> list[dict[str, Any]]:
+    """Every user's open bets (for the grader and the closing-line capture)."""
+    with connect() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM bets WHERE result='pending' ORDER BY commence_time").fetchall()]
 
 
 def list_bets(user_id: str = "default", status: str | None = None) -> list[dict[str, Any]]:

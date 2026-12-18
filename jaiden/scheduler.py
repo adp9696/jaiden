@@ -158,6 +158,10 @@ def track_close() -> None:
         tracker.capture_closing()
     except Exception as e:  # pragma: no cover - logged for the operator
         log.error("closing-line capture failed: %s", e)
+    try:
+        tracker.capture_user_closing()
+    except Exception as e:  # pragma: no cover
+        log.error("bet closing-line capture failed: %s", e)
 
 
 def track_grade() -> None:
@@ -167,6 +171,10 @@ def track_grade() -> None:
         tracker.grade_pending()
     except Exception as e:  # pragma: no cover - logged for the operator
         log.error("pick grading failed: %s", e)
+    try:
+        tracker.grade_user_bets()
+    except Exception as e:  # pragma: no cover
+        log.error("bet grading failed: %s", e)
 
 
 def _add_tracker_jobs(sched, prices: bool) -> None:
