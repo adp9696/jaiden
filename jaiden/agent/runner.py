@@ -47,10 +47,16 @@ class NotProvisioned(RuntimeError):
 
 def _ids() -> dict[str, Any]:
     if config.IDS_JSON:
-        return json.loads(config.IDS_JSON)
-    if not config.IDS_PATH.exists():
+        where, text = "the JAIDEN_IDS_JSON environment variable", config.IDS_JSON
+    elif config.IDS_PATH.exists():
+        where, text = str(config.IDS_PATH), config.IDS_PATH.read_text()
+    else:
         raise NotProvisioned("Jaiden isn't provisioned yet: run `python scripts/provision.py` first.")
-    return json.loads(config.IDS_PATH.read_text())
+    try:
+        return json.loads(text)
+    except ValueError:  # the value itself stays out of the message
+        raise NotProvisioned(f"Jaiden's setup is broken: {where} is not valid JSON. Replace the whole value with the "
+                             "one line `scripts/provision.py` prints, with nothing before or after it.") from None
 
 
 def _agent_ref(ids: dict[str, Any], agent_key: str | None) -> tuple[str, dict[str, Any]]:
