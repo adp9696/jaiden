@@ -96,6 +96,12 @@
   <p class="tr-method" style="margin-top:-4px">Jaiden takes the best price it finds, so the books that are slowest to move their lines show up most. No more than <span id="bookCap">3</span> picks a day come from any one book.</p>
   <div class="tr-scroll"><table class="tr-table" id="bybook"></table></div>
 
+  <div id="methodBox" hidden>
+    <h2>Before and after the pricing change</h2>
+    <p class="tr-method" style="margin-top:-4px">On <b id="methodDate"></b> Jaiden changed how it works out the fair price. It used to trust the first sharp book that quoted a line. It now blends several books for player props and asks for a second opinion on game lines. Every earlier pick stays on this page and in the totals.</p>
+    <div class="tr-scroll"><table class="tr-table" id="bymethod"></table></div>
+  </div>
+
   <h2>Every pick</h2>
   <div class="tr-filters" id="filters"></div>
   <p class="tr-method" style="margin:0 0 8px;font-size:13px">Click any pick to see why Jaiden made it.</p>
@@ -214,10 +220,22 @@
         <td class="num ${cls(o.clv_avg_pct)}">${o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%"}</td></tr>`).join("");
   }
 
+  function bymethod(d) {
+    if (!d.method_since || !d.by_method.before.picks) return;
+    $("#methodBox").hidden = false;
+    $("#methodDate").textContent = new Date(d.method_since).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "long", day: "numeric", year: "numeric" });
+    $("#bymethod").innerHTML = `<tr><th></th><th class="num">Picks</th><th class="num">Record</th><th class="num">Units</th><th class="num">ROI</th><th class="num">Avg CLV</th></tr>` +
+      [["Before", d.by_method.before], ["After", d.by_method.after]].map(([k, o]) => `<tr><td>${k}</td><td class="num">${o.picks}</td><td class="num">${o.wins}-${o.losses}-${o.pushes}</td>
+        <td class="num ${cls(o.units)}">${sgn(o.units)}</td><td class="num ${cls(o.roi_pct)}">${o.roi_pct == null ? "–" : sgn(o.roi_pct, 1) + "%"}</td>
+        <td class="num ${cls(o.clv_avg_pct)}">${o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%"}</td></tr>`).join("");
+  }
+
   // "Why this pick": the numbers behind it, in plain words.
   function why(p) {
     const bits = [];
-    const src = p.fair_source ? `${esc(p.fair_source.charAt(0).toUpperCase() + p.fair_source.slice(1))}'s line with the sportsbook margin removed` : "The sharp no-vig line";
+    const voters = (p.fair_source || "").startsWith("blend: ") ? p.fair_source.slice(7).split("+") : null;
+    const said = (b) => esc(bookName(b)) + (p.refs && p.refs[b] != null ? ` ${pct(p.refs[b])}` : "");
+    const src = voters ? `A blend of ${voters.length} books with their margins removed (${voters.map(said).join(", ")})` : p.fair_source ? `${esc(/^consensus/.test(p.fair_source) ? "C" + p.fair_source.slice(1) : bookName(p.fair_source))}'s line with the sportsbook margin removed` : "The sharp no-vig line";
     if (p.fair_prob != null) bits.push(`<b>Fair price.</b> ${src} puts this side at <b>${pct(p.fair_prob)}</b> (${p.fair_odds != null ? price(p.fair_odds) : "–"}). ${esc(bookName(p.book))} was paying <b>${price(p.price)}</b>, which only needs ${pct(impl(p.price))} to break even. That gap is the <b>${sgn(p.ev_pct, 1)}% edge</b>.`);
     if (p.kind === "prop" && p.model_prob != null) bits.push(`<b>Second opinion.</b> Jaiden's own model, built from this player's last ${p.sample_n} games, gives ${pct(p.model_prob)} for the same side (${sgn(p.model_ev_pct, 1)}% edge at that price). A prop is only picked when both agree.`);
     if (p.close_fair_prob != null) bits.push(`<b>Closing line.</b> Just before the game the fair chance was ${pct(p.close_fair_prob)}${p.clv_pct != null ? `, so the pick ${p.clv_pct > 0 ? "beat" : "did not beat"} the closing price (${sgn(p.clv_pct, 1)}%)` : ""}.`);
@@ -264,8 +282,8 @@
 
   function method(r) {
     $("#method").innerHTML = [
-      `<b>Game lines:</b> the best price at a US sportsbook (${r.books.map((b) => esc(bookName(b))).join(", ")}) whose expected value against the sharp no-vig line is at least ${r.game_min_ev_pct}%. Up to ${r.max_per_league.game} per league per day.`,
-      `<b>Player props:</b> a price that beats the market consensus by at least ${r.prop_min_market_ev_pct}% <em>and</em> beats Jaiden's own game-log model by at least ${r.prop_min_model_ev_pct}% on the same side. Up to ${r.max_per_league.prop} per league per day.`,
+      `<b>Game lines:</b> the best price at a US sportsbook (${r.books.map((b) => esc(bookName(b))).join(", ")}) whose expected value against the sharp no-vig line is at least ${r.game_min_ev_pct}%. Pinnacle sets that line; when another sharp book quotes it too, at least one must agree. Up to ${r.max_per_league.game} per league per day.`,
+      `<b>Player props:</b> a price that beats a weighted blend of other books (${Object.entries(r.prop_weights).map(([b, w]) => `${esc(bookName(b))} ${w}`).join(", ")}) by at least ${r.prop_min_market_ev_pct}%, that more than half of them agree on one by one, <em>and</em> beats Jaiden's own game-log model by at least ${r.prop_min_model_ev_pct}% on the same side. Up to ${r.max_per_league.prop} per league per day.`,
       `<b>Spread across books:</b> no more than ${r.max_per_book_per_day || "any number"} picks a day from any single sportsbook, so one slow-moving book can't fill the slate.`,
       `<b>Timing:</b> picks are made once a day, for games in the next ${r.horizon_hours} hours, from the prices available at that moment.`,
       `<b>Stake:</b> ${esc(r.stake)}, whatever the odds. No bankroll sizing, no parlays, no re-picking a game.`,
@@ -279,8 +297,8 @@
     tiles(d.overall);
     chart("#chartUnits", "#tipUnits", d.series, "units", (v) => sgn(v) + " units");
     chart("#chartClv", "#tipClv", d.series, "clv_avg", (v) => sgn(v) + "%");
-    breakdown(d); bybook(d); filters(); picks(); method(d.rules);
-    window.booksReady.then(() => { bybook(d); picks(); });
+    breakdown(d); bybook(d); bymethod(d); filters(); picks(); method(d.rules);
+    window.booksReady.then(() => { bybook(d); picks(); method(d.rules); });
     $("#fingerprint").textContent = `${d.ledger.ok ? "Ledger verified" : "LEDGER CHECK FAILED"} · ${d.ledger.picks} picks · head ${d.ledger.head}` + (d.since ? ` · started ${d.since.slice(0, 10)}` : "");
   }).catch(() => { $("#note").textContent = "The track record couldn't be loaded. Please try again in a moment."; });
 

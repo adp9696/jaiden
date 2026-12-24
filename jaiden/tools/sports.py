@@ -55,7 +55,7 @@ def _match_events(evs: list[dict[str, Any]], codes: list[str]) -> list[dict[str,
 # ------------------------------------------------------------------ odds
 @tool("get_odds",
       "Live odds for upcoming games across sportsbooks (The Odds API): every book's price, the best available price "
-      "overall and in the user's books, the no-vig fair line (Pinnacle when available, else consensus), each book's "
+      "overall and in the user's books, the no-vig fair line (Pinnacle for game lines when available, else a blend; fair_source names it), each book's "
       "hold, and EV% of the best price. Saves a snapshot for line-movement history. Costs 1 API credit per market.",
       {"sport": SPORT,
        "matchup": {"type": "string", "description": "Optional team or matchup, e.g. 'Chiefs' or 'BOS vs NYK'. Omit for the full slate."},
@@ -141,7 +141,7 @@ def line_movement(sport: str, team: str, market: str = "spreads", user_id: str =
 
 @tool("find_edges",
       "Scan a league's upcoming games for +EV bets: compares every book's price with the no-vig fair price "
-      "(Pinnacle if available, else multi-book consensus) and ranks positive expected-value bets at every book quoting "
+      "(Pinnacle for game lines; a weighted blend of sharp books for player props; a book never judges its own price) and ranks positive expected-value bets at every book quoting "
       "the game (each edge names its book). Set only_my_books=true only if the user asks to limit results to their "
       "profile's books. Pass `event` (a team) with `prop_markets` to scan player props for one game.",
       {"sport": SPORT,
@@ -176,13 +176,16 @@ def find_edges(sport: str, markets: list[str] | None = None, min_ev_pct: float |
             db.save_snapshots(odds_api.snapshot_rows(e), min_gap_minutes=30)
             for m in markets:
                 found.extend(market.edges(e, m, my_books, min_ev))
+    found = [f for f in found if f["book"] not in config.EXCHANGES or f["book"] in prof["books"]]
+    for f in found:
+        f.pop("refs", None)
     found.sort(key=lambda x: -x["ev_pct"])
     bank = prof["bankroll"]
     from jaiden.analytics.odds_math import kelly_stake
     for f in found[:25]:
         f["suggested_stake"] = kelly_stake(f["fair_prob"], f["price"], bank, prof["kelly_fraction"])["stake"]
     return {"sport": sport, "min_ev_pct": min_ev, "edges": found[:25], "count": len(found),
-            "caveat": "EV is measured against the market's own no-vig price; edges usually come from stale or outlier books - "
+            "caveat": "EV is measured against other books' no-vig prices (see fair_source); edges usually come from stale or outlier books - "
                       "bet quickly and verify the price is still up.",
             "credits": odds_api.credits(), "sources": ["The Odds API"]}
 
@@ -330,7 +333,7 @@ def player_prop_analysis(sport: str, player: str, stat: str, line: float | None 
                             line = 0.5 if yes_no else p["line"]
                         if over_odds is None or under_odds is None:
                             for s in p["sides"]:
-                                best = max(s["prices"].values(), key=lambda x: 1 + (x / 100 if x > 0 else 100 / -x))
+                                best = max(market.bettable(s["prices"], _profile(user_id)["books"]).values(), key=lambda x: 1 + (x / 100 if x > 0 else 100 / -x))
                                 if s["selection"] in ("Over", "Yes") and over_odds is None:
                                     over_odds = best
                                 if s["selection"] in ("Under", "No") and under_odds is None:

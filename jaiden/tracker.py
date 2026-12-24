@@ -2,9 +2,10 @@
 
 Every day a fixed rule picks the best-priced game lines and player props for NFL, NBA, MLB and NHL:
 
-* Game lines: a price at a US book whose expected value against the sharp (Pinnacle) no-vig line is at least
-  `TRACKER_MIN_EV["game"]` percent.
-* Player props: a price whose edge against the market consensus is at least `prop_market` percent AND whose edge
+* Game lines: a price at a US book whose expected value against Pinnacle's no-vig line is at least
+  `TRACKER_MIN_EV["game"]` percent, backed by another sharp book when one quotes the line.
+* Player props: a price whose edge against a blend of reference books (see analytics/market.py) is at least
+  `prop_market` percent, that most of those books agree on one by one, AND whose edge
   against Jaiden's own game-log model is at least `prop_model` percent, on the same side.
 
 Each pick is one flat unit, stored with its price, book and fair line, and chained to the previous pick by a hash, so a
@@ -17,6 +18,7 @@ from __future__ import annotations
 import contextvars
 import csv
 import io
+import json
 import logging
 import math
 import statistics
@@ -63,6 +65,10 @@ def _iso(d: datetime) -> str:
 
 def _books_csv() -> str:
     return ",".join(dict.fromkeys(config.TRACKER_PICK_BOOKS + config.TRACKER_FAIR_BOOKS))
+
+
+def _cost(n_markets: int) -> int:
+    return odds_api.request_cost(n_markets, _books_csv())
 
 
 def units_for(price: float, result: str) -> float:
@@ -130,12 +136,13 @@ def _pick_row(sport: str, kind: str, c: dict[str, Any], e: dict[str, Any], stat:
         "model_prob": None if not model else round(model["model_prob"], 4),
         "model_ev_pct": None if not model else model["model_ev_pct"],
         "sample_n": None if not model else model["n"],
+        "method": config.TRACKER_METHOD, "refs": json.dumps(c.get("refs") or {}, sort_keys=True),
     }
 
 
 # ------------------------------------------------------------------ 1. daily picks
 def _game_picks(sport: str, now: datetime, budget: Budget) -> int:
-    if not budget.ok(len(GAME_MARKETS)):
+    if not budget.ok(_cost(len(GAME_MARKETS))):
         log.info("tracker: skipping %s game lines (credit budget)", sport)
         return 0
     evs = odds_api.odds(sport, ",".join(GAME_MARKETS), books_csv=_books_csv(), ttl=0)
@@ -191,7 +198,7 @@ def _prop_picks(sport: str, now: datetime, budget: Budget) -> int:
     evs.sort(key=lambda e: e["commence_time"])
     cands: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for ev in evs[: config.TRACKER_PROP_EVENTS]:
-        if not budget.ok(len(keys)):
+        if not budget.ok(_cost(len(keys))):
             log.info("tracker: stopping %s props (credit budget)", sport)
             break
         try:
@@ -208,7 +215,7 @@ def _prop_picks(sport: str, now: datetime, budget: Budget) -> int:
     # best price per player, strongest market edges first; then check each against the game-log model
     best: dict[tuple, tuple[dict[str, Any], dict[str, Any]]] = {}
     for c, e in cands:
-        k = (e["id"], c["player"])
+        k = (e["id"], market.player_key(c["player"]))
         if k not in best or c["ev_pct"] > best[k][0]["ev_pct"]:
             best[k] = (c, e)
     ranked = sorted(best.values(), key=lambda t: -t[0]["ev_pct"])[: config.TRACKER_MAX_PICKS["prop"] * 4]
@@ -224,7 +231,11 @@ def _prop_picks(sport: str, now: datetime, budget: Budget) -> int:
     picks.sort(key=lambda t: -(t[0]["ev_pct"] + t[2]["model_ev_pct"]))
     added = 0
     counts = _book_counts(now)
+    # a book can respell a name between runs, so compare names the same way the fair price does
+    taken = {(r["event_id"], r["market"], market.player_key(r["player"])) for r in db.list_picks("result='pending' AND kind='prop'")}
     for c, e, m in picks:
+        if (e["id"], c["market"], market.player_key(c["player"])) in taken:
+            continue
         if added >= config.TRACKER_MAX_PICKS["prop"]:
             break
         if not _has_room(c["book"], counts):
@@ -260,9 +271,10 @@ def generate(now: datetime | None = None, sports: tuple[str, ...] | None = None)
 
 # ------------------------------------------------------------------ 2. closing line
 def _closing_fair(event: dict[str, Any], pick: dict[str, Any]) -> float | None:
-    """The no-vig closing probability of the picked side at the picked line, or None if that line is gone."""
+    """The fair closing probability of the picked side at the picked line, judged by the same rules as the pick (the
+    book we bet at doesn't vote). None if that line is gone or too few reference books still quote it."""
     for p in market.board(event, pick["market"]):
-        if (p["description"] or None) != (pick["player"] or None):
+        if market.player_key(p["description"]) != market.player_key(pick["player"]):
             continue
         if pick["market"] == "totals" or pick["market"] not in ("h2h", "spreads"):
             same = p["line"] is not None and abs(p["line"] - pick["point"]) < 1e-9
@@ -274,7 +286,8 @@ def _closing_fair(event: dict[str, Any], pick: dict[str, Any]) -> float | None:
             continue
         for s in p["sides"]:
             if s["selection"] == pick["selection"] and (pick["market"] == "h2h" or s["point"] == pick["point"]):
-                return s["fair_prob"]
+                fair = market.fair_for(p, s["key"], pick["market"], exclude=pick.get("book"))
+                return fair["prob"] if fair else None
     return None
 
 
@@ -294,7 +307,7 @@ def capture_closing(now: datetime | None = None) -> int:
     done = 0
     for (sport, event_id), picks in groups.items():
         markets = sorted({p["market"] for p in picks})
-        if not budget.ok(len(markets), daily=False):
+        if not budget.ok(_cost(len(markets)), daily=False):
             continue
         try:
             e = odds_api.event_odds(sport, event_id, ",".join(markets), books_csv=_books_csv(), ttl=60)
@@ -308,7 +321,7 @@ def capture_closing(now: datetime | None = None) -> int:
                 ch.update(close_fair_prob=round(fair, 4), close_point=p["point"],
                           clv_pct=round(om.ev_pct(fair, p["price"]), 2))
             else:
-                ch["close_note"] = "line moved or was pulled before the close"
+                ch["close_note"] = "line moved, was pulled, or too few reference books quoted it at the close"
             db.update_pick(p["id"], ch)
             done += 1
     return done
@@ -577,6 +590,8 @@ def summary(recent: int = 150) -> dict[str, Any]:
     by_kind = {k: _block([r for r in rows if r["kind"] == k]) for k in ("game", "prop")}
     books = sorted({r["book"] for r in rows}, key=lambda b: -sum(r["book"] == b for r in rows))
     by_book = {b: _block([r for r in rows if r["book"] == b]) for b in books}
+    v2 = [r for r in rows if r["method"]]
+    by_method = {"before": _block([r for r in rows if not r["method"]]), "after": _block(v2)}
     series, units, clv_sum, clv_n = [], 0.0, 0.0, 0
     daily: dict[str, dict[str, float]] = {}
     for r in sorted(rows, key=lambda r: r["commence_time"]):
@@ -598,16 +613,17 @@ def summary(recent: int = 150) -> dict[str, Any]:
     shown = [{k: r[k] for k in ("id", "created_at", "sport", "kind", "event", "commence_time", "market", "player", "stat",
                                 "selection", "point", "book", "price", "fair_odds", "fair_source", "ev_pct", "model_prob",
                                 "model_ev_pct", "sample_n", "fair_prob", "close_fair_prob", "clv_pct", "close_note", "result", "actual", "units",
-                                "grade_note", "hash")} for r in reversed(rows[-recent:] if recent else [])]
+                                "grade_note", "hash")} | {"refs": json.loads(r["refs"] or "{}")} for r in reversed(rows[-recent:] if recent else [])]
     return {
         "since": rows[0]["created_at"] if rows else None,
-        "overall": _block(rows), "by_sport": by_sport, "by_kind": by_kind, "by_book": by_book, "series": series, "recent": shown,
+        "overall": _block(rows), "by_sport": by_sport, "by_kind": by_kind, "by_book": by_book,
+        "by_method": by_method, "method_since": v2[0]["created_at"] if v2 else None, "series": series, "recent": shown,
         "ledger": {"ok": chain["ok"], "picks": chain["picks"], "head": chain["head"]},
         "rules": {"stake": "1 unit flat", "game_min_ev_pct": config.TRACKER_MIN_EV["game"],
                   "prop_min_market_ev_pct": config.TRACKER_MIN_EV["prop_market"],
                   "prop_min_model_ev_pct": config.TRACKER_MIN_EV["prop_model"],
                   "max_per_league": config.TRACKER_MAX_PICKS, "max_per_book_per_day": config.TRACKER_MAX_PER_BOOK, "books": config.TRACKER_PICK_BOOKS,
-                  "horizon_hours": config.TRACKER_HORIZON_HOURS},
+                  "horizon_hours": config.TRACKER_HORIZON_HOURS, "prop_weights": config.PROP_WEIGHTS},
     }
 
 
@@ -649,6 +665,67 @@ def audit_graded(limit: int = 300) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ users' own bets
+def voter_report() -> dict[str, Any]:
+    """Which books' prices matched what happened, on graded picks made with the blended price (admin only).
+
+    Lower Brier score is better. `vs_blend` compares a book with the blend on the same picks: negative means the book was
+    closer. These are only picks we made, where the blend already liked the price, so read small gaps as noise."""
+    rows = [r for r in db.list_picks("method IS NOT NULL")]
+    done = [r for r in rows if r["result"] in ("win", "loss") and r["fair_prob"]]
+    books: dict[str, list[tuple[float, float, int]]] = {}
+    for r in done:
+        won = int(r["result"] == "win")
+        for b, p in json.loads(r["refs"] or "{}").items():
+            books.setdefault(b, []).append((p, r["fair_prob"], won))
+    voters = []
+    for b, v in books.items():
+        brier = sum((p - w) ** 2 for p, _, w in v) / len(v)
+        blend = sum((f - w) ** 2 for _, f, w in v) / len(v)
+        voters.append({"book": b, "weight": config.PROP_WEIGHTS.get(b, 0), "picks": len(v),
+                       "said_pct": round(sum(p for p, _, _ in v) / len(v) * 100, 1),
+                       "won_pct": round(sum(w for _, _, w in v) / len(v) * 100, 1),
+                       "brier": round(brier, 4), "vs_blend": round(brier - blend, 4)})
+    voters.sort(key=lambda x: (-x["picks"], x["brier"]))
+    old = [r for r in db.list_picks() if not r["method"]]
+
+    def split(rs: list[dict[str, Any]]) -> dict[str, Any]:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for r in rs:
+            side = r["selection"].lower() if r["selection"] in ("Over", "Under") else "team"
+            groups.setdefault(f"{r['sport']} {r['kind']} {side}", []).append(r)
+        return {k: _block(g) for k, g in sorted(groups.items())}
+
+    return {"graded_picks": len(done), "enough_to_judge": len(done) >= 300, "voters": voters,
+            "after_change": split(rows), "before_change": split(old),
+            "old_by_reference": {src: _block([r for r in old if r["fair_source"] == src])
+                                 for src in sorted({r["fair_source"] or "unknown" for r in old})}}
+
+
+def coverage(sport: str) -> dict[str, Any]:
+    """One upcoming game: which books quote both sides of each prop, and how many lines can be judged. Costs credits."""
+    evs = [e for e in odds_api.events(sport) if _in_horizon(e.get("commence_time"), _now())]
+    if not evs:
+        return {"sport": sport, "note": "no games in the next day or so; nothing was spent"}
+    ev = min(evs, key=lambda e: e["commence_time"])
+    keys = {s: odds_api.PROP_MARKETS[sport][s] for s in config.TRACKER_PROPS[sport]}
+    if not Budget().ok(_cost(len(keys)), daily=False):
+        return {"sport": sport, "note": "too few Odds API credits left"}
+    e = odds_api.event_odds(sport, ev["id"], ",".join(keys.values()), books_csv=_books_csv(), ttl=60)
+    table: dict[str, dict[str, int]] = {b: dict.fromkeys(keys, 0) for b in _books_csv().split(",")}
+    lines = {}
+    for stat, k in keys.items():
+        pairs = market.board(e, k)
+        for p in pairs:
+            for b in p["novig"]:
+                table.setdefault(b, dict.fromkeys(keys, 0))[stat] += 1
+        lines[stat] = {"posted": len(pairs),
+                       "can_be_judged": sum(any(market.fair_for(p, s["key"], k) for s in p["sides"]) for p in pairs)}
+    return {"sport": sport, "event": f"{ev['away']} @ {ev['home']}", "start": ev["commence_time"], "lines": lines,
+            "two_sided_lines_by_book": {b: {"weight": config.PROP_WEIGHTS.get(b, 0), **v} for b, v in table.items()},
+            "reference_books_with_no_props": [b for b, v in table.items() if b in config.PROP_WEIGHTS and not any(v.values())],
+            "max_credits_used": _cost(len(keys))}
+
+
 def bet_as_pick(b: dict[str, Any]) -> dict[str, Any] | None:
     """A logged bet in the shape the grader and closing-line code use, or None when it has no game attached."""
     if not (b.get("home") and b.get("away") and b.get("commence_time")):
@@ -666,7 +743,7 @@ def bet_as_pick(b: dict[str, Any]) -> dict[str, Any] | None:
     return {"kind": "prop" if prop else "game", "sport": b["sport"], "event": b["event"], "event_id": b.get("event_id"),
             "home": b["home"], "away": b["away"], "commence_time": b["commence_time"], "market": market,
             "player": b.get("player") if prop else None, "stat": b.get("stat") if prop else None,
-            "selection": b["selection"], "point": b.get("line"), "price": b["odds"]}
+            "selection": b["selection"], "point": b.get("line"), "price": b["odds"], "book": b.get("book")}
 
 
 def grade_user_bets(now: datetime | None = None) -> dict[str, int]:
@@ -747,14 +824,14 @@ def capture_user_closing(now: datetime | None = None) -> int:
     budget, done = Budget(), 0
     for (sport, event_id), items in groups.items():
         markets = sorted({p["market"] for _, p in items})
-        if not budget.ok(len(markets), daily=False) or not _clv_credits_left(len(markets), now):
+        if not budget.ok(_cost(len(markets)), daily=False) or not _clv_credits_left(_cost(len(markets)), now):
             continue
         try:
             e = odds_api.event_odds(sport, event_id, ",".join(markets), books_csv=_books_csv(), ttl=60)
         except cache.SourceError as err:
             log.warning("tracker: closing odds for bet event %s failed: %s", event_id, err)
             continue
-        _clv_credits_spend(len(markets), now)
+        _clv_credits_spend(_cost(len(markets)), now)
         for b, p in items:
             fair = _closing_fair(e, p)
             if fair and 0 < fair < 1:

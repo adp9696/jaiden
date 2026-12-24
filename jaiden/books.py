@@ -13,13 +13,13 @@ BOOKS: list[dict[str, object]] = [
     {"key": "fanatics", "name": "Fanatics", "color": "#1a1a1a", "ink": "#ffffff", "initials": "FAN", "pick": True},
     {"key": "hardrockbet", "name": "Hard Rock Bet", "color": "#4a1d96", "ink": "#ffd54a", "initials": "HR", "pick": True},
     {"key": "ballybet", "name": "Bally Bet", "color": "#c8102e", "ink": "#ffffff", "initials": "BB", "pick": False},
-    {"key": "betparx", "name": "betPARX", "color": "#00a859", "ink": "#ffffff", "initials": "PX", "pick": False},
+    {"key": "betparx", "name": "betPARX", "color": "#00a859", "ink": "#ffffff", "initials": "PARX", "pick": False},
     {"key": "fliff", "name": "Fliff", "color": "#6c3df4", "ink": "#ffffff", "initials": "FL", "pick": False},
     {"key": "bovada", "name": "Bovada", "color": "#cc0000", "ink": "#ffffff", "initials": "BV", "pick": False},
     {"key": "betonlineag", "name": "BetOnline", "color": "#e8501a", "ink": "#ffffff", "initials": "BO", "pick": False},
-    {"key": "lowvig", "name": "LowVig", "color": "#0f766e", "ink": "#ffffff", "initials": "LV", "pick": False},
-    {"key": "mybookieag", "name": "MyBookie", "color": "#f59e0b", "ink": "#1f1300", "initials": "MB", "pick": False},
-    {"key": "betus", "name": "BetUS", "color": "#1e3a8a", "ink": "#ffffff", "initials": "BUS", "pick": False},
+    {"key": "novig", "name": "Novig", "color": "#0f766e", "ink": "#ffffff", "initials": "NV", "pick": False},
+    {"key": "kalshi", "name": "Kalshi", "color": "#00b88a", "ink": "#04140e", "initials": "KAL", "pick": False},
+    {"key": "prophetx", "name": "ProphetX", "color": "#1e3a8a", "ink": "#ffffff", "initials": "PX", "pick": False},
     {"key": "circasports", "name": "Circa Sports", "color": "#111827", "ink": "#f5c518", "initials": "CIR", "pick": False},
     {"key": "pinnacle", "name": "Pinnacle", "color": "#e8731a", "ink": "#ffffff", "initials": "PIN", "pick": False},
     {"key": "prizepicks", "name": "PrizePicks", "color": "#7c3aed", "ink": "#ffffff", "initials": "PP", "pick": False},
@@ -32,9 +32,9 @@ ALIASES = {"caesars": "williamhill_us", "williamhill": "williamhill_us", "willia
            "hard rock": "hardrockbet", "hardrock": "hardrockbet", "hard rock bet": "hardrockbet",
            "mgm": "betmgm", "bet mgm": "betmgm", "dk": "draftkings", "draft kings": "draftkings", "fd": "fanduel",
            "fan duel": "fanduel", "bally": "ballybet", "bally bet": "ballybet", "parx": "betparx",
-           "betonline": "betonlineag", "bet online": "betonlineag", "mybookie": "mybookieag", "my bookie": "mybookieag",
+           "betonline": "betonlineag", "bet online": "betonlineag", "prophet": "prophetx", "prophet x": "prophetx",
            "circa": "circasports", "circa sports": "circasports", "bet rivers": "betrivers", "underdog fantasy": "underdog",
-           "prize picks": "prizepicks", "low vig": "lowvig", "bet us": "betus"}
+           "prize picks": "prizepicks", "no vig": "novig"}
 
 
 def normalize(name: str) -> str | None:

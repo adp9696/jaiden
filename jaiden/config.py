@@ -67,9 +67,22 @@ ML_SPORTS = frozenset({"mlb", "nhl"})
 # shared too. Cost is 1 credit per market per 10 books. Override with a comma list in JAIDEN_ODDS_BOOKS.
 ODDS_BOOKS = [b.strip() for b in os.getenv("JAIDEN_ODDS_BOOKS", ",".join([
     "pinnacle", "draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics",
-    "hardrockbet", "ballybet", "betparx", "fliff", "betonlineag", "bovada", "lowvig", "mybookieag", "betus",
+    "hardrockbet", "ballybet", "betparx", "fliff", "betonlineag", "bovada", "novig", "kalshi", "prophetx",
     "circasports", "prizepicks", "underdog",
 ])).split(",") if b.strip()]
+
+# --- fair ("true") price, see jaiden/analytics/market.py ----------------------------------------------
+# Player props: how much each book's no-vig probability counts. Books not listed can be bet but don't vote.
+# Judgement from published studies that disagree with each other (Dec 2026), not a fit to our own results: compare
+# with GET /api/admin/track/voters before changing them.
+PROP_WEIGHTS = {"fanduel": 3, "novig": 3, "pinnacle": 2, "kalshi": 2, "draftkings": 2,
+                "prophetx": 1, "betonlineag": 1, "circasports": 1}
+PROP_MIN_WEIGHT = 4                  # total weight needed to judge a prop price
+GAME_ANCHOR = "pinnacle"             # game lines: the true price when it is posted
+GAME_REFERENCES = {"pinnacle": 1, "circasports": 1, "novig": 1, "betonlineag": 1}
+MIN_VOTERS = 2                       # books needed for any blend
+VOTER_HOLD_RANGE = (-2.0, 10.0)      # percent margin; outside it a quote is stale or too thin to trust
+EXCHANGES = frozenset({"novig", "kalshi", "prophetx"})
 
 # --- public track record ---------------------------------------------------------------------------
 # A daily, automatic, hash-chained ledger of Jaiden's own picks (game lines and player props), graded from final
@@ -89,7 +102,9 @@ X_MAX_LEN = int(os.getenv("JAIDEN_X_MAX_LEN", "4000"))   # X Premium allows long
 TRACKER_ENABLED = os.getenv("JAIDEN_TRACKER", "1" if SAAS else "0") == "1"
 # Picks are only taken at these US-licensed books; the two sharp books are fetched only to price the fair line.
 TRACKER_PICK_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "hardrockbet"]
-TRACKER_FAIR_BOOKS = ["pinnacle", "betonlineag"]
+TRACKER_FAIR_BOOKS = [b.strip() for b in os.getenv(
+    "JAIDEN_TRACKER_FAIR_BOOKS", "pinnacle,betonlineag,circasports,novig,kalshi,prophetx").split(",") if b.strip()]
+TRACKER_METHOD = "v2"                # v1: first sharp book found; v2: blended prop price, confirmed game lines
 TRACKER_HORIZON_HOURS = 30
 TRACKER_MIN_EV = {"game": 2.0, "prop_market": 1.0, "prop_model": 3.0}   # percent
 TRACKER_MAX_PER_BOOK = int(os.getenv("JAIDEN_TRACKER_MAX_PER_BOOK", "3"))   # picks per sportsbook per day (0 = no cap)
@@ -99,7 +114,7 @@ TRACKER_PRICE_RANGE = (-250, 300)                    # skip heavy favourites and
 TRACKER_MIN_BOOKS = {"game": 4, "prop": 4}           # books quoting the market, so the fair line is meaningful
 TRACKER_MIN_GAMES = 15                                # game-log sample needed to model a prop
 TRACKER_PROP_EVENTS = 8                               # games per league scanned for props
-TRACKER_DAILY_CREDITS = int(os.getenv("JAIDEN_TRACKER_DAILY_CREDITS", "250"))
+TRACKER_DAILY_CREDITS = int(os.getenv("JAIDEN_TRACKER_DAILY_CREDITS", "300"))
 TRACKER_CREDIT_RESERVE = int(os.getenv("JAIDEN_TRACKER_CREDIT_RESERVE", "60"))  # always left for users
 TRACKER_PROPS = {
     "nba": ["points", "rebounds", "assists", "threes"],

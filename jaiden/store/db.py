@@ -257,6 +257,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN billing_interval TEXT")
     if "cost_cents" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage)")}:
         conn.execute("ALTER TABLE usage ADD COLUMN cost_cents INTEGER")
+    pcols = {r["name"] for r in conn.execute("PRAGMA table_info(picks)")}
+    for col in PICK_META:
+        if col not in pcols:
+            conn.execute(f"ALTER TABLE picks ADD COLUMN {col} TEXT")
     bcols = {r["name"] for r in conn.execute("PRAGMA table_info(bets)")}
     for col, typ in (("player", "TEXT"), ("stat", "TEXT"), ("home", "TEXT"), ("away", "TEXT"),
                      ("close_fair_prob", "REAL"), ("grade_note", "TEXT")):
@@ -831,6 +835,8 @@ PICK_FIXED = ("created_at", "sport", "kind", "event_id", "event", "home", "away"
               "model_prob", "model_ev_pct", "sample_n")
 PICK_RESULT_FIELDS = ("close_at", "close_fair_prob", "close_point", "clv_pct", "close_note",
                       "result", "actual", "units", "graded_at", "grade_note")
+# Not part of the hash, so rows from before these columns existed still verify. Written once, never updated.
+PICK_META = ("method", "refs")
 GENESIS = "genesis"
 
 
@@ -848,9 +854,9 @@ def add_pick(pick: dict[str, Any]) -> int | None:
         prev = row["hash"] if row else GENESIS
         pick = {**pick, "created_at": pick.get("created_at") or now_iso()}
         digest = pick_hash(prev, pick)
-        cols = ["pick_key", *PICK_FIXED, "prev_hash", "hash"]
+        cols = ["pick_key", *PICK_FIXED, *PICK_META, "prev_hash", "hash"]
         cur = c.execute(f"INSERT INTO picks({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
-                        (pick["pick_key"], *[pick.get(k) for k in PICK_FIXED], prev, digest))
+                        (pick["pick_key"], *[pick.get(k) for k in (*PICK_FIXED, *PICK_META)], prev, digest))
         return int(cur.lastrowid)
 
 

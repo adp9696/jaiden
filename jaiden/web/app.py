@@ -560,6 +560,24 @@ def admin_track_audit(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]
     return tracker.audit_graded()
 
 
+@app.get("/api/admin/track/voters")
+def admin_track_voters(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """How accurate each reference book has been on graded picks, and results before/after the method change."""
+    return tracker.voter_report()
+
+
+@app.get("/api/admin/odds/coverage")
+def admin_odds_coverage(sport: str, _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Which books quote both sides of each prop in the next game (spends a few Odds API credits)."""
+    from jaiden.data import cache
+    if sport not in config.SPORTS:
+        raise HTTPException(400, "unknown league")
+    try:
+        return tracker.coverage(sport)
+    except cache.SourceError as e:
+        raise HTTPException(502, str(e)[:300])
+
+
 @app.post("/api/admin/track/run")
 def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Run a tracker job now: generate (make today's picks), close (capture closing lines) or grade."""

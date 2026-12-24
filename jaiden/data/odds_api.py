@@ -16,8 +16,8 @@ from jaiden.store import db
 BASE = "https://api.the-odds-api.com/v4"
 SPORT_KEYS = {"nfl": "americanfootball_nfl", "nba": "basketball_nba", "mlb": "baseball_mlb", "nhl": "icehockey_nhl"}
 SHARP_BOOKS = ["pinnacle"]
-DEFAULT_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "espnbet", "betrivers", "fanatics", "pinnacle",
-                 "bovada", "betonlineag"]
+DEFAULT_BOOKS = ["draftkings", "fanduel", "betmgm", "williamhill_us", "novig", "betonlineag", "espnbet", "betrivers",
+                 "fanatics", "pinnacle"]
 # Names people type -> The Odds API bookmaker keys.
 BOOK_ALIASES = {"caesars": "williamhill_us", "williamhill": "williamhill_us", "espn": "espnbet", "espn bet": "espnbet",
                 "thescore": "espnbet", "thescore bet": "espnbet", "hard rock": "hardrockbet", "hardrock": "hardrockbet",
@@ -84,6 +84,11 @@ def _books_param(books: list[str] | None) -> str:
         if b not in chosen:
             chosen.append(b)
     return ",".join(chosen[:10])
+
+
+def request_cost(n_markets: int, books_csv: str) -> int:
+    """Credits a request can cost: one per market for every 10 bookmakers (or part of 10) asked for."""
+    return n_markets * -(-len(books_csv.split(",")) // 10)
 
 
 def events(sport: str) -> list[dict[str, Any]]:
