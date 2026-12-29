@@ -560,6 +560,12 @@ def admin_track_audit(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]
     return tracker.audit_graded()
 
 
+@app.get("/api/admin/track/voids")
+def admin_track_voids(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Preview: picks voided only because results hadn't loaded, and how they would grade now (changes nothing)."""
+    return tracker.regrade_voids()
+
+
 @app.get("/api/admin/track/voters")
 def admin_track_voters(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """How accurate each reference book has been on graded picks, and results before/after the method change."""
@@ -582,9 +588,9 @@ def admin_odds_coverage(sport: str, _: dict[str, Any] = Depends(admin_user)) -> 
 def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """Run a tracker job now: generate (make today's picks), close (capture closing lines) or grade."""
     fn = {"generate": tracker.generate, "close": tracker.capture_closing, "grade": tracker.grade_pending,
-          "post": social.post_daily}.get(task)
+          "post": social.post_daily, "regrade": lambda: tracker.regrade_voids(apply=True)}.get(task)
     if fn is None:
-        raise HTTPException(400, "task must be generate, close, grade or post")
+        raise HTTPException(400, "task must be generate, close, grade, post or regrade")
     threading.Thread(target=lambda: fn(), daemon=True).start()
     _track_cache["at"] = 0.0
     return {"started": task}

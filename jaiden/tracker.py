@@ -516,7 +516,7 @@ def grade_pending(now: datetime | None = None) -> dict[str, int]:
                         log.warning("tracker: pick %s (%s) still ungraded %dh after the start: %s", p["id"],
                                     p["event"], (now - start).total_seconds() // 3600, reason)
                     continue
-                res = ("void", 0.0, "no final result was available after 72 hours" + (f" ({reason})" if reason else ""))
+                res = ("void", 0.0, db.LATE_VOID + (f" ({reason})" if reason else ""))
             result, actual, note = res
             ch.update(result=result, actual=actual, units=units_for(p["price"], result), graded_at=_iso(now),
                       grade_note=note)
@@ -561,6 +561,35 @@ def _pending_report(now: datetime | None = None) -> list[dict[str, Any]]:
     finally:
         _memo.reset(token)
     return rows
+
+
+def regrade_voids(apply: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    """Grade picks that were voided only because their result hadn't loaded, wins and losses alike. Without `apply`
+    it only reports what would change. A pick that is void for a real reason (did not play) stays void."""
+    now = now or _now()
+    changes, unchanged = [], []
+    token = _memo.set({})
+    try:
+        for p in db.list_picks("result='void' AND grade_note LIKE ?", (db.LATE_VOID + "%",), order="commence_time"):
+            res, reason = _attempt(p)
+            row = {"id": p["id"], "sport": p["sport"], "event": p["event"], "player": p["player"], "stat": p["stat"],
+                   "selection": p["selection"], "point": p["point"], "price": p["price"]}
+            if res is None or res[0] == "void":
+                unchanged.append({**row, "reason": reason or res[2]})
+                continue
+            result, actual, _ = res
+            row.update(result=result, actual=actual, units=units_for(p["price"], result))
+            if apply and not db.correct_void(p["id"], {
+                    "result": result, "actual": actual, "units": row["units"], "graded_at": _iso(now),
+                    "grade_note": f"Corrected {now.astimezone(ET):%b %d, %Y}: first voided because the result "
+                                  "had not loaded."}):
+                continue
+            changes.append(row)
+    finally:
+        _memo.reset(token)
+    return {"applied": apply, "count": len(changes), "units": round(sum(c["units"] for c in changes), 2),
+            "record": {k: sum(c["result"] == k for c in changes) for k in ("win", "loss", "push")},
+            "changes": changes, "still_void": unchanged}
 
 
 # ------------------------------------------------------------------ 4. what the public page shows

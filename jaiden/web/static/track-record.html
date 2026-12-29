@@ -288,7 +288,7 @@
       `<b>Timing:</b> picks are made once a day, for games in the next ${r.horizon_hours} hours, from the prices available at that moment.`,
       `<b>Stake:</b> ${esc(r.stake)}, whatever the odds. No bankroll sizing, no parlays, no re-picking a game.`,
       `<b>Closing line:</b> captured minutes before the start. Closing-line value is the expected value of the pick's price against the no-vig closing price at the same line; it is blank when the line moved or was pulled.`,
-      `<b>Grading:</b> from final scores and official box-score stats. A player who didn't play voids the pick, and a pick that can't be graded after 72 hours is voided and shown as void. Nothing is deleted.`,
+      `<b>Grading:</b> from final scores and official box-score stats. A player who didn't play voids the pick, and a pick that can't be graded after 72 hours is voided and shown as void. Nothing is deleted. A pick voided only because its result had not loaded is graded later and marked as corrected.`,
     ].map((x) => `<li>${x}</li>`).join("");
   }
 

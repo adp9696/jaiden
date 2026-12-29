@@ -877,6 +877,19 @@ def update_pick(pick_id: int, changes: dict[str, Any]) -> None:
                   (*[changes[k] for k in cols], pick_id))
 
 
+LATE_VOID = "no final result was available after 72 hours"   # how a pick voided for missing data is noted
+
+
+def correct_void(pick_id: int, changes: dict[str, Any]) -> bool:
+    """The one exception to "a graded pick is final": a pick voided only because its result wasn't available can be
+    graded once it is. Only result fields change, and the note on the pick says it was corrected."""
+    cols = [k for k in ("result", "actual", "units", "graded_at", "grade_note") if k in changes]
+    with connect() as c:
+        cur = c.execute(f"UPDATE picks SET {', '.join(f'{k}=?' for k in cols)} WHERE id=? AND result='void' "
+                        "AND grade_note LIKE ?", (*[changes[k] for k in cols], pick_id, LATE_VOID + "%"))
+        return cur.rowcount == 1
+
+
 def list_picks(where: str = "", args: tuple = (), order: str = "id", limit: int | None = None) -> list[dict[str, Any]]:
     sql = "SELECT * FROM picks" + (f" WHERE {where}" if where else "") + f" ORDER BY {order}"
     if limit:
