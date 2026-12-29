@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import statistics
+import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -528,7 +529,16 @@ def grade_pending(now: datetime | None = None) -> dict[str, int]:
     return out
 
 
+_report_lock = threading.Lock()
+
+
 def pending_report(now: datetime | None = None) -> list[dict[str, Any]]:
+    """`_pending_report`, one at a time: reloading the page must not stack up memory-hungry reports."""
+    with _report_lock:
+        return _pending_report(now)
+
+
+def _pending_report(now: datetime | None = None) -> list[dict[str, Any]]:
     """Every pending pick whose game should be over, with what it is waiting for. Changes nothing."""
     now = now or _now()
     rows = []

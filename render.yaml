@@ -13,6 +13,8 @@ services:
       mountPath: /var/data
       sizeGB: 5
     envVars:
+      - key: MALLOC_ARENA_MAX   # keeps threads from hoarding freed memory
+        value: "2"
       - key: PYTHON_VERSION
         value: "3.12.7"
       - key: JAIDEN_MODE

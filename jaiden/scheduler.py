@@ -18,6 +18,22 @@ log = logging.getLogger("jaiden.scheduler")
 SNAPSHOT_MARKETS = {"nfl": "spreads,totals", "nba": "spreads,totals", "mlb": "h2h,totals", "nhl": "h2h,totals"}
 
 
+def memory_mb() -> int | None:
+    """Memory this process holds right now (Linux), or None."""
+    try:
+        with open("/proc/self/status") as f:
+            return next(int(line.split()[1]) // 1024 for line in f if line.startswith("VmRSS:"))
+    except (OSError, StopIteration, ValueError):
+        return None
+
+
+def _log_memory(event) -> None:
+    from apscheduler.events import EVENT_JOB_SUBMITTED
+
+    when = "starting" if event.code == EVENT_JOB_SUBMITTED else "finished"
+    log.info("job %s %s, memory %s MB", event.job_id, when, memory_mb())
+
+
 def within_budget(cost: int = 2, now: datetime | None = None) -> bool:
     now = now or datetime.now(timezone.utc)
     used = db.get_api_usage("odds_api")["used"]
@@ -188,9 +204,12 @@ def _add_tracker_jobs(sched, prices: bool) -> None:
 def start():
     """Start the background scheduler (returns it, or None when there is nothing to schedule)."""
     snapshots = config.SNAPSHOTS_ENABLED and config.ODDS_API_KEY
+    from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED, EVENT_JOB_SUBMITTED
     from apscheduler.schedulers.background import BackgroundScheduler
 
     sched = BackgroundScheduler(timezone="America/New_York")
+    # if the server runs out of memory, the last "starting" line in the log names the job
+    sched.add_listener(_log_memory, EVENT_JOB_SUBMITTED | EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
     # historical lines: a few batches overnight until every season is filled in, then it costs nothing
     for hour in (2, 3, 5):
         sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)

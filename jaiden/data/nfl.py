@@ -6,8 +6,9 @@
 """
 from __future__ import annotations
 
+import threading
+import time
 from datetime import date
-from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -31,20 +32,39 @@ PROP_STATS = {
 }
 
 
+# Frames stay in memory for an hour (so new results are picked up), only the columns used here are read, and only
+# the two most recently loaded seasons are kept: the server has little memory.
+MEM_TTL = 3600
+MAX_SEASONS = 2
+_games_mem: tuple[float, pd.DataFrame] | None = None
+_weekly_mem: dict[int, tuple[float, pd.DataFrame]] = {}
+_lock = threading.RLock()
+
+
 def current_season(today: date | None = None) -> int:
     d = today or date.today()
     return d.year if d.month >= 8 else d.year - 1
 
 
-@lru_cache(maxsize=1)
 def _raw_games() -> pd.DataFrame:
-    return cache.get_csv(GAMES_URL, ttl=cache.TTL_GAMELOG, low_memory=False)
+    global _games_mem
+    with _lock:
+        if not _games_mem or time.time() - _games_mem[0] >= MEM_TTL:
+            _games_mem = (time.time(), cache.get_csv(GAMES_URL, ttl=MEM_TTL, low_memory=False))
+        return _games_mem[1]
+
+
+def clear_memory() -> None:
+    global _games_mem
+    with _lock:
+        _games_mem = None
+        _weekly_mem.clear()
 
 
 def games(refresh: bool = False) -> pd.DataFrame:
     """All NFL games in Jaiden's unified schema."""
     if refresh:
-        _raw_games.cache_clear()
+        clear_memory()
     return normalize_games(_raw_games())
 
 
@@ -92,16 +112,38 @@ def upcoming(days: int = 7, today: date | None = None) -> pd.DataFrame:
     return g[(g["date"] >= t) & (g["date"] <= t + pd.Timedelta(days=days)) & g["home_score"].isna()]
 
 
-@lru_cache(maxsize=8)
+WEEKLY_COLUMNS = frozenset(PROP_STATS.values()) | {
+    "player_id", "player_name", "player_display_name", "position", "team", "opponent_team", "season", "week", "game_id",
+    "passing_yards", "rushing_yards", "receiving_yards", "rushing_tds", "receiving_tds", "def_tackles_solo",
+    "def_tackle_assists", "fg_made", "pat_made", "passing_epa", "rushing_epa", "receiving_epa",
+}
+
+
 def player_weekly(season: int) -> pd.DataFrame:
-    df = cache.get_csv(PLAYER_WEEK_URL.format(season=season), ttl=cache.TTL_GAMELOG, low_memory=False)
+    with _lock:
+        hit = _weekly_mem.get(season)
+        if hit and time.time() - hit[0] < MEM_TTL:
+            return hit[1]
+        _weekly_mem.pop(season, None)          # drop the old frame before reading the new one
+        while len(_weekly_mem) >= MAX_SEASONS:
+            _weekly_mem.pop(min(_weekly_mem, key=lambda s: _weekly_mem[s][0]))
+        df = _load_weekly(season)
+        _weekly_mem[season] = (time.time(), df)
+        return df
+
+
+def _load_weekly(season: int) -> pd.DataFrame:
+    ttl = MEM_TTL if season >= current_season() else cache.TTL_DAY
+    df = cache.get_csv(PLAYER_WEEK_URL.format(season=season), ttl=ttl, low_memory=False,
+                       usecols=lambda c: c in WEEKLY_COLUMNS)
     if df.empty:
         return df
     df["rush_rec_yds"] = df["rushing_yards"].fillna(0) + df["receiving_yards"].fillna(0)
     df["pass_rush_yds"] = df["passing_yards"].fillna(0) + df["rushing_yards"].fillna(0)
     df["anytime_td"] = ((df["rushing_tds"].fillna(0) + df["receiving_tds"].fillna(0)) > 0).astype(int)
-    df["tackles"] = df.get("def_tackles_solo", 0).fillna(0) + df.get("def_tackle_assists", 0).fillna(0)
-    df["kicking_points"] = df.get("fg_made", 0).fillna(0) * 3 + df.get("pat_made", 0).fillna(0)
+    count = lambda c: df[c].fillna(0) if c in df else 0  # noqa: E731
+    df["tackles"] = count("def_tackles_solo") + count("def_tackle_assists")
+    df["kicking_points"] = count("fg_made") * 3 + count("pat_made")
     df["team"] = df["team"].map(lambda c: teams.NFL_LEGACY.get(c, c))
     df["opponent_team"] = df["opponent_team"].map(lambda c: teams.NFL_LEGACY.get(c, c))
     return df
