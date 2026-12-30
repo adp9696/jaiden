@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import random
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -175,11 +176,33 @@ def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = 
     return posts
 
 
+TOP_EMOJI = ["\U0001F525", "\U0001F3AF", "\U0001F4B0", "\u26A1", "\U0001F440", "\U0001F4C8", "\U0001F6A8"]
+END_EMOJI = ["\U0001F4AA", "\U0001F64C", "\U0001F44A", "\U0001F91D"]      # used along with the sport's own
+HISTORY_KEY = "x:history"
+HISTORY_POSTS = 10
 SPORT_EMOJI = {"nhl": "\U0001F3D2", "nba": "\U0001F3C0", "nfl": "\U0001F3C8", "mlb": "\u26BE"}
 
 
 def _strength(p: dict[str, Any]) -> tuple:
     return (-(p.get("ev_pct") or 0), -(p.get("model_ev_pct") or 0), p["id"])
+
+
+def _history() -> list[dict[str, Any]]:
+    """The write-ups that really went out, oldest first: {pick_id, paragraph, top, end}."""
+    hist = db.cache_get(HISTORY_KEY)
+    if hist is not None:
+        return hist
+    last = db.cache_get("x:last_draft") or {}          # posted before the history was kept
+    parts = (last.get("posts") or [""])[0].split("\n\n")
+    if last.get("mode") != "live" or len(parts) < 3 or "bet of the day" not in parts[0]:
+        return []
+    para, _, end = parts[2].rpartition(" ")
+    return [{"pick_id": None, "paragraph": para, "top": parts[0].split(" ")[0], "end": end}]
+
+
+def _emoji(options: list[str], used: list[str]) -> str:
+    """Any option not seen in the last three posts."""
+    return random.choice([e for e in options if e not in used[-3:]] or options)
 
 
 def build_writeup(picks: list[dict[str, Any]], now: datetime, reuse: bool = True) -> dict[str, Any]:
@@ -191,14 +214,17 @@ def build_writeup(picks: list[dict[str, Any]], now: datetime, reuse: bool = True
     key = f"x:writeup:{p['id']}"
     if reuse and (hit := db.cache_get(key)):
         return hit
-    w = writeup.write(p)
+    hist = _history()
+    w = writeup.write(p, [h["paragraph"] for h in hist])
+    top = _emoji(TOP_EMOJI, [h["top"] for h in hist])
+    end = _emoji([SPORT_EMOJI[p["sport"]], *END_EMOJI], [h["end"] for h in hist])
     et = now.astimezone(ET)
-    text = (f"\U0001F525 Jaiden's bet of the day | {et.strftime('%b')} {et.day}, Day {track_day(now)}\n\n"
+    text = (f"{top} Jaiden's bet of the day | {et.strftime('%b')} {et.day}, Day {track_day(now)}\n\n"
             f"{writeup.bet_line(p)}\n{_price(int(p['price']))} @ {BOOKS.get(p['book'], p['book'])}\n\n"
-            f"{w['text']} {SPORT_EMOJI.get(p['sport'], '')}".rstrip())
+            f"{w['text']} {end}")
     if config.X_LINK:
         text += f"\n\nFull ledger: {config.X_LINK}"
-    out = {**w, "text": text, "pick_id": p["id"]}
+    out = {**w, "text": text, "pick_id": p["id"], "paragraph": w["text"], "top": top, "end": end}
     db.cache_set(key, out, 5 * 86400)
     return out
 
@@ -311,11 +337,14 @@ def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, An
     picks = todays_picks(now)
     if not picks:
         return {"skipped": "no picks for today's games"}
+    entry, history = None, []
     if config.X_STYLE == "list":
         posts = build_thread(picks, now)
     else:
         picks = [min(picks, key=_strength)]
-        posts = [build_writeup(picks, now)["text"]]
+        entry = build_writeup(picks, now)
+        posts = [entry["text"]]
+        history = _history()        # read before the draft below replaces the last one
     preview = {"day": day, "mode": mode, "posts": posts, "drafted_at": now.isoformat(timespec="seconds")}
     db.cache_set("x:last_draft", preview, 30 * 86400)
     if mode != "live":
@@ -336,9 +365,14 @@ def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, An
             log.warning("long post refused (%s); splitting into %d-character posts", str(e)[:120], MAX_LEN)
             posts = build_thread(picks, now, max_len=MAX_LEN)
             state["total"] = len(posts)
+            entry = None        # the paragraph itself didn't go out
             reply_to = send_post(posts[0], None)
         state["ids"].append(reply_to)
         db.cache_set(key, state, 5 * 86400)
+        if entry:
+            kept = [h for h in history if h["pick_id"] != entry["pick_id"]]
+            kept.append({k: entry[k] for k in ("pick_id", "paragraph", "top", "end")})
+            db.cache_set(HISTORY_KEY, kept[-HISTORY_POSTS:], 90 * 86400)
         for text in posts[1:]:
             time.sleep(1)
             reply_to = send_post(text, reply_to)

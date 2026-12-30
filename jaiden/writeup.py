@@ -154,6 +154,36 @@ def _allowed_fact(pick: dict[str, Any], opp: str, log_: dict[str, Any], over: bo
     return None
 
 
+STRONG = 2.0      # a hit rate this far above what the price needs (in standard errors) always goes in the post
+SUPPORT = {"opponent": 1.0, "average": 0.5, "margin": 0.5, "minutes": 0.3}
+
+
+def _rate(out: dict[str, Any], kind: str, text: str, h: int, n: int, needed: float) -> None:
+    """Add a hit rate with its strength: how far it beats the rate the price needs, given how many games it covers.
+    27 of 30 outranks 3 of 3."""
+    out["helps"].append((kind, text))
+    out["pairs"].add((h, n))
+    strength = (h / n - needed) / (needed * (1 - needed) / n) ** 0.5
+    out["_strength"][text] = strength - (0.5 if kind == "recent" else 0)      # the season says more than a hot streak
+
+
+def _no_overlap(helps: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The season and the last 10 games say much the same: keep whichever comes first."""
+    kinds = [k for k, _ in helps]
+    return [x for i, x in enumerate(helps) if not (x[0] in ("season", "recent") and {"season", "recent"} & set(kinds[:i]))]
+
+
+def _rank(out: dict[str, Any]) -> None:
+    """Strongest reasons first. A clearly good hit rate must be in the post, and so must a second very strong one
+    (but not both the season and the last 10, which overlap)."""
+    strength = out["_strength"]
+    out["helps"].sort(key=lambda x: -strength.get(x[1], SUPPORT.get(x[0], 0)))
+    rates = _no_overlap([x for x in out["helps"] if x[1] in strength])
+    for i, (_, t) in enumerate(rates[:2]):
+        if strength[t] >= (STRONG if i else 1.0):
+            out["must"][t] = tuple(int(x) for x in re.search(r"(\d+) of \D*(\d+)", t).groups())
+
+
 def _prop_facts(pick: dict[str, Any], out: dict[str, Any]) -> None:
     from jaiden import tracker
 
@@ -170,8 +200,7 @@ def _prop_facts(pick: dict[str, Any], out: dict[str, Any]) -> None:
     def add(kind: str, games: list[dict[str, Any]], tail: str) -> None:
         h, n = sum(map(hit, games)), len(games)
         if h / n > out["_break_even"]:
-            out["helps"].append((kind, f"{last} has had {goal} {stat} in {h} of {tail}."))
-            out["pairs"].add((h, n))
+            _rate(out, kind, f"{last} has had {goal} {stat} in {h} of {tail}.", h, n, out["_break_even"])
             out["perfect"] |= h == n
 
     day = datetime.fromisoformat(pick["commence_time"]).astimezone(ET).date()
@@ -213,9 +242,8 @@ def _game_facts(pick: dict[str, Any], out: dict[str, Any]) -> None:
             games = _team_games(g, t)[-n:]
             hits = sum((a + b > pick["point"]) if over else (a + b < pick["point"]) for a, b in games)
             if len(games) == n and hits / n > 0.5:
-                out["helps"].append(("form", f"{'More' if over else 'Fewer'} than {_num(pick['point'])} {unit} were scored in "
-                                             f"{hits} of the {_short(sport, t)}' last {n} games."))
-                out["pairs"].add((hits, n))
+                _rate(out, "form", f"{'More' if over else 'Fewer'} than {_num(pick['point'])} {unit} were scored in "
+                                   f"{hits} of the {_short(sport, t)}' last {n} games.", hits, n, 0.5)
         return
     mine = pick["selection"]
     other = pick["home"] if mine == pick["away"] else pick["away"]
@@ -224,8 +252,7 @@ def _game_facts(pick: dict[str, Any], out: dict[str, Any]) -> None:
         wins = sum(a > b for a, b in games)
         k = wins if good else n - wins
         if len(games) == n and k > n / 2:
-            out["helps"].append(("form", f"The {_short(sport, t)} have {'won' if good else 'lost'} {k} of their last {n} games."))
-            out["pairs"].add((k, n))
+            _rate(out, "form", f"The {_short(sport, t)} have {'won' if good else 'lost'} {k} of their last {n} games.", k, n, 0.5)
         if len(games) == n and good:
             diff = fmean(a - b for a, b in games)
             if diff > 0:
@@ -247,12 +274,13 @@ def facts(pick: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
         "subject": subject, "bet": bet_line(pick), "sport": sport, "book": BOOKS.get(pick["book"], pick["book"]),
         "price": _price(pick["price"]), "fair": _price(pick["fair_odds"]) if pick.get("fair_odds") else None,
-        "helps": [], "caution": None, "pairs": set(), "perfect": False, "_break_even": om.implied_prob(pick["price"]),
+        "helps": [], "must": {}, "_strength": {}, "caution": None, "pairs": set(), "perfect": False, "_break_even": om.implied_prob(pick["price"]),
     }
     try:
         (_prop_facts if prop else _game_facts)(pick, out)
     except Exception as e:
         log.warning("could not gather stats for pick %s: %s", pick.get("id"), e)
+    _rank(out)
     return out
 
 
@@ -276,33 +304,43 @@ SYSTEM = f"""You write the paragraph under Jaiden's bet of the day on X. Jaiden 
 and readers are everyday fans.
 
 Tell one short story of why this is a good bet, with the player's or team's numbers and the price working together. \
-Sound like an excited, knowledgeable friend, not a report.
+Followers read these every day, so make each one feel freshly written. Sound like an excited, knowledgeable friend, not a report.
 
 Rules:
 - One paragraph, 45 to 70 words, plain everyday language. Say "we".
-- Use only the facts you are given, and don't add causes, news, health, motivation or opinions about form. Pick the two \
-or three most convincing; don't list them all.
+- Use only the facts you are given, and don't add causes, news, health, motivation or opinions about form. Build the story \
+on the strongest two or three, always including any marked "must mention"; don't list them all.
 - Copy numbers exactly. You may round an average to the "about" figure. Write numbers as digits.
 - Say that the rest of the market has it around the market price, and that the sportsbook is still at its better price.
 - If there is a caution, mention it in a few honest words.
 - At most one exclamation mark. No emojis, hashtags, links, dashes as punctuation, or betting jargon such as EV or no-vig.
 - Never promise a win or call it a lock.
 
-Example of the style:
+Examples of the style. Match their tone and length, but don't copy their phrases or always follow the same order:
+
 We love this spot for Seider. He's put at least 2 shots on net in all 5 of his last games against the Rangers, and New \
 York has been giving up almost 30 shots a game lately. He's hit this in 24 of 39 games this season, and the rest of the \
 market has it around -127. Hard Rock is still sitting at -110, and we'll take that all day!
 
+Chase is averaging 7 catches a game, and today we only need 6. He's gotten there in 9 of 14 games this season, so this \
+isn't asking for anything unusual. Most books want about -127 for it. BetRivers is asking -110, so that's where we're going.
+
+This price caught our eye. Hard Rock has Brunson at -110 while other books sit near -127. He's on the floor about 37 \
+minutes a night, plenty of time to rack up assists, and he's had 6 or more in 16 of 30 games this season. We're in!
+
 Reply with the paragraph only."""
 
 
-def _prompt(f: dict[str, Any]) -> str:
+def _prompt(f: dict[str, Any], recent: list[str]) -> str:
     lines = [f"Bet: {f['bet']}", f"Sportsbook and price: {f['book']} at {f['price']}"]
     if f["fair"]:
         lines.append(f"Market price: around {f['fair']}")
-    lines += ["Facts:"] + [f"- {t}" for _, t in f["helps"]]
+    lines += ["Facts, strongest first:"] + [f"- {t}{' (must mention)' if t in f['must'] else ''}" for _, t in f["helps"]]
     if f["caution"]:
         lines.append(f"Caution: {f['caution']}")
+    if recent:
+        lines += ["", "Our recent posts, newest last. Open, close and phrase things differently from these. Never drop a "
+                  "strong fact because a recent post used the same kind:"] + [f"- {t}" for t in recent]
     return "\n".join(lines)
 
 
@@ -339,8 +377,36 @@ def problems(text: str, f: dict[str, Any]) -> list[str]:
             out.append(f"\"{h} of {n}\" is not in the facts")
     if not f["perfect"] and re.search(r"\b(every (single )?(game|time|one|meeting|matchup)|all (of )?(\w+ )?\d+|never|always)\b", t, re.I):
         out.append("don't say every or all: no record in the facts is perfect")
+    seen = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t)}
+    for fact, (h, n) in f["must"].items():
+        if not (n in seen and (h in seen or h == 0)):
+            out.append(f"it must mention: {fact}")
     if f["caution"] and not re.search(r"last (5|few)|quiet|cold|slow|missed|hasn't|only", t, re.I):
         out.append("the caution is missing")
+    return list(dict.fromkeys(out))
+
+
+def _plain(text: str) -> list[str]:
+    return re.findall(r"[a-z']+", text.lower().replace("\u2019", "'"))
+
+
+def _sentences(text: str) -> list[str]:
+    return [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x]
+
+
+def repeats(text: str, recent: list[str]) -> list[str]:
+    """Where the wording copies a recent post. Sentences that state a number are free to sound alike: a strong reason
+    must never be dropped because it was also the reason last time."""
+    out = []
+    runs = lambda t: {tuple(w[i:i + 6]) for x in _sentences(t) if not re.search(r"\d", _digits(x))  # noqa: E731
+                      for w in [_plain(x)] for i in range(len(w) - 5)}
+    for old in recent:
+        if _plain(text)[:3] == _plain(old)[:3]:
+            out.append(f"it opens like a recent post (\"{' '.join(text.split()[:3])}\")")
+        if _plain(text)[-4:] == _plain(old)[-4:]:
+            out.append(f"it ends like a recent post (\"{_sentences(text)[-1]}\")")
+        for run in sorted(runs(text) & runs(old))[:1]:
+            out.append(f"it repeats \"{' '.join(run)}\" from a recent post")
     return list(dict.fromkeys(out))
 
 
@@ -352,44 +418,70 @@ def _ask(messages: list[dict[str, Any]]) -> str:
     return " ".join("".join(b.text for b in r.content if b.type == "text").split())
 
 
-def template(f: dict[str, Any]) -> str:
-    """The same story without Claude."""
-    order = ["versus", "season", "opponent", "form", "average", "margin", "minutes", "recent"]
-    picked = [t for _, t in sorted(f["helps"], key=lambda x: order.index(x[0]))][:3]
+OPENERS = ["We like the price on {s} today.", "Today's play is {s}, and here's why.", "{s} gets our top spot today.",
+           "The number on {s} looks too good to pass up.", "Here's one we had to grab: {s}.",
+           "Our favorite price on the board belongs to {s}.", "Looking for value today? Start with {s}.",
+           "Out of everything on the slate, {s} stood out."]
+MARKET = ["The rest of the market has this around {fair}, but {book} is still sitting at {price}.",
+          "Most books want about {fair} for this, and {book} is only asking {price}.",
+          "{book} has it at {price} while other books are closer to {fair}.",
+          "You'd expect to pay {fair} or so, yet {book} is hanging {price}."]
+CLOSERS = ["We'll take that number all day!", "That's a gap worth betting.", "Sign us up.", "We're on it.",
+           "Good price, good spot.", "That's our kind of bet.", "Easy to see why this one made the cut.", "Count us in!"]
+
+
+def _least_used(options: list[str], recent: list[str]) -> str:
+    """The option used longest ago (or never). `recent` is oldest first."""
+    def last_use(o: str) -> int:
+        key = max(re.split(r"\{\w+\}", o), key=len).strip()
+        return max((i for i, t in enumerate(recent) if key in t), default=-1)
+    return min(options, key=last_use)
+
+
+def template(f: dict[str, Any], recent: list[str] | None = None) -> str:
+    """The same story without Claude: strongest reasons first, with openings and closings that rotate."""
+    recent = recent or []
+    picked = [t for _, t in _no_overlap(f["helps"])][:3]
     if f["caution"]:
         picked = picked[:2] + [f["caution"]]
-    lines, named = [], False
+    lines = []
     for t in picked:
         t = re.sub(r"\d+\.\d (.*) \((about \d+)\)\.$", r"\2 \1.", t)
-        if named and t.startswith(f["subject"] + " "):     # name the player once, then "he"
-            t = re.sub(r"^.*? (has|is) ", "He's ", t[len(f["subject"]) - 1:])
-        elif t.startswith(f["subject"] + " "):
-            named = True
+        t = re.sub(r"\b(\d+) of the last \1 games", r"each of the last \1 games", t)
+        t = re.sub(r"\b(\d+) of \1 games", r"all \1 games", t)
+        if t.startswith(f["subject"] + " "):     # the opening already names the player
+            t = "He" + t[len(f["subject"]):].replace(" has ", "'s ", 1).replace(" is ", "'s ", 1)
         lines.append(t)
-    text = " ".join([f"We like the price on {f['subject']} today.", *lines])
+    opener = _least_used(OPENERS, recent).format(s=f["subject"])
+    parts = [opener[0].upper() + opener[1:], *lines]
     if f["fair"]:
-        text += f" The rest of the market has this around {f['fair']}, but {f['book']} is still sitting at {f['price']}."
-    return text + " We'll take that number all day!"
+        parts.append(_least_used(MARKET, recent).format(**{k: f[k] for k in ("fair", "book", "price")}))
+    return " ".join([*parts, _least_used(CLOSERS, recent)])
 
 
-def write(pick: dict[str, Any]) -> dict[str, Any]:
-    """{text, by: "claude" or "template", facts, rejected}"""
+def write(pick: dict[str, Any], recent: list[str] | None = None) -> dict[str, Any]:
+    """{text, by: "claude" or "template", facts, rejected}. `recent` holds the last posts' paragraphs, oldest first:
+    they change how things are said, never which reasons are used."""
     f = facts(pick)
+    recent = recent or []
     rejected: list[str] = []
+    spare = None
+    done = lambda text, by: {"text": text, "by": by, "facts": [t for _, t in f["helps"]], "rejected": rejected}  # noqa: E731
     if f["helps"] and f["fair"]:
-        messages: list[dict[str, Any]] = [{"role": "user", "content": _prompt(f)}]
-        for _ in range(2):
+        prompt = _prompt(f, recent)
+        for _ in range(3):
             try:
-                text = _ask(messages)
+                text = _ask([{"role": "user", "content": prompt}])
             except Exception as e:
                 rejected.append(f"Claude could not be reached: {type(e).__name__}")
                 log.warning("write-up call failed: %s", str(e)[:200])
                 break
-            bad = problems(text, f)
-            if not bad:
-                return {"text": text, "by": "claude", "facts": [t for _, t in f["helps"]], "rejected": rejected}
-            rejected.append(f"{'; '.join(bad)} | {text}"[:600])
-            log.info("write-up rejected: %s", "; ".join(bad))
-            messages = [{"role": "user", "content": _prompt(f) + "\n\nA first draft was rejected because: "
-                         + "; ".join(bad) + ". Avoid that."}]
-    return {"text": template(f), "by": "template", "facts": [t for _, t in f["helps"]], "rejected": rejected}
+            wrong, stale = problems(text, f), repeats(text, recent)
+            if not wrong and not stale:
+                return done(text, "claude")
+            if not wrong:
+                spare = text          # true but familiar: still better than the ready-made paragraph
+            rejected.append(f"{'; '.join(wrong + stale)} | {text}"[:600])
+            log.info("write-up rejected: %s", "; ".join(wrong + stale))
+            prompt += "\n\nAn earlier draft was rejected because: " + "; ".join(wrong + stale) + ". Avoid that."
+    return done(spare, "claude") if spare else done(template(f, recent), "template")

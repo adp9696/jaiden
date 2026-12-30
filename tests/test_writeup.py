@@ -34,7 +34,7 @@ def games(values, opps=None):
 
 @pytest.fixture
 def seider(monkeypatch):
-    log = {"team": "DET", "position": "D", "games": games([0, 0, 0, 0, 0] + [3] * 15, {i: "NYR" for i in (8, 9, 10, 11, 12)})}
+    log = {"team": "DET", "position": "D", "games": games([0, 0, 0] + [3] * 11 + [0, 3, 3, 0, 3, 3], {i: "NYR" for i in (8, 9, 10, 11, 12)})}
     # a game after the start must never leak into the post
     log["games"].append({"date": "2026-12-29", "opp": "NYR", "home": False, "value": 9.0, "minutes": 25.0})
     monkeypatch.setattr(tracker, "_player_log", lambda *a: log)
@@ -48,7 +48,7 @@ def test_prop_facts_are_true_and_from_before_the_game(seider):
     assert said["season"] == "Seider has had 2 or more shots on goal in 15 of 20 games this season."
     assert "5 of the last 5 games against the Rangers" in said["versus"]
     assert said["opponent"].startswith("The Rangers have allowed 29.5 shots") and f["caution"] is None
-    assert f["pairs"] == {(5, 5), (15, 20), (10, 10)}
+    assert f["pairs"] == {(5, 5), (15, 20), (8, 10)}
     assert writeup.bet_line(pick()) == "Moritz Seider (DET/NYR) Over 1.5 shots on goal"
 
 
@@ -119,7 +119,7 @@ def test_one_retry_then_the_template(seider, monkeypatch):
     assert w["by"] == "claude" and w["text"] == GOOD and "19 is not in the facts" in asked[1][0]["content"]
     monkeypatch.setattr(writeup, "_ask", lambda m: GOOD.replace("-110", "-105"))
     w = writeup.write(pick())
-    assert w["by"] == "template" and len(w["rejected"]) == 2 and writeup.problems(w["text"], writeup.facts(pick())) == []
+    assert w["by"] == "template" and len(w["rejected"]) == 3 and writeup.problems(w["text"], writeup.facts(pick())) == []
 
     def down(m):
         raise RuntimeError("no key")
@@ -150,8 +150,8 @@ def test_daily_post_is_the_top_pick_once(seider, monkeypatch):
     assert social.post_daily(NOW)["posted"] == 1
     assert "skipped" in social.post_daily(NOW)
     assert sent == preview["posts"] and len(asked) == 1             # posted exactly what was previewed
-    assert sent[0].startswith("\U0001F525 Jaiden's bet of the day | Dec 29, Day 1\n\nMoritz Seider (DET/NYR) Over 1.5 shots "
-                              "on goal\n-110 @ Hard Rock\n\nWe love") and sent[0].endswith("\U0001F3D2")
+    assert sent[0].partition(" ")[2].startswith("Jaiden's bet of the day | Dec 29, Day 1\n\nMoritz Seider (DET/NYR) Over 1.5 shots "
+                              "on goal\n-110 @ Hard Rock\n\nWe love") and sent[0].split()[-1] in ["\U0001F3D2", *social.END_EMOJI]
 
 
 def test_sample_before_todays_picks(seider, monkeypatch):
@@ -160,3 +160,66 @@ def test_sample_before_todays_picks(seider, monkeypatch):
     db.add_pick(pick())
     r = social.draft(NOW + timedelta(days=1))
     assert r["sample"] and "Moritz Seider" in r["posts"][0]
+
+
+# ------------------------------------------------------------------ variety
+def test_a_strong_hit_rate_is_always_mentioned_even_after_a_similar_post(seider, monkeypatch):
+    seider["games"] = games([0, 0, 0] + [3] * 27, {i: "NYR" for i in (10, 11, 12)})
+    f = writeup.facts(pick())
+    assert f["helps"][0][0] == "season" and "27 of 30" in f["helps"][0][1]        # outranks 3 of 3 against the Rangers
+    assert list(f["must"].values()) == [(27, 30)]                                 # the last 10 overlap with the season
+    old = "He's hit this in 27 of 30 games this season. We love it."
+    without = ("Everything points the right way for Seider here. The Rangers have been giving up almost 30 shots a game, and he "
+               "plays about 25 minutes a night, so chances should come. Other books are around -127 and Hard Rock is at "
+               "-110, which is a gap we are happy to jump on today.")
+    with_it = without.replace("Everything points the right way for Seider here.", "Seider has hit this in 27 of 30 games this season.")
+    assert any("27 of 30" in p for p in writeup.problems(without, f))
+    assert writeup.problems(with_it, f) == [] and writeup.repeats(with_it, [old]) == []
+    drafts = [without, with_it]
+    monkeypatch.setattr(writeup, "_ask", lambda m: drafts.pop(0))
+    assert writeup.write(pick(), [old])["text"] == with_it
+    assert "27 of 30" in writeup.template(f, [old] * 10)
+
+
+def test_copied_openings_closings_and_phrases_are_rejected():
+    old = "We love this spot for Chase. He has the kind of role that wins bets like this. We'll take that all day!"
+    assert "opens" in writeup.repeats("We love this price. Something new entirely.", [old])[0]
+    assert "ends" in writeup.repeats("A fresh start. And we'll take that all day!", [old])[0]
+    assert "repeats" in writeup.repeats("New start. Brown has the kind of role that wins bets like this one. Done.", [old])[0]
+    assert writeup.repeats("Fresh start. Brown sees plenty of work. Done here.", [old]) == []
+
+
+def test_true_but_familiar_beats_the_template(seider, monkeypatch):
+    monkeypatch.setattr(writeup, "_ask", lambda m: GOOD)
+    w = writeup.write(pick(), [GOOD])
+    assert w["by"] == "claude" and w["text"] == GOOD and len(w["rejected"]) == 3
+
+
+def test_two_weeks_of_posts_vary_and_previews_leave_no_trace(seider, monkeypatch):
+    monkeypatch.setattr(config, "X_STYLE", "writeup")
+    monkeypatch.setattr(config, "X_POST_MODE", "live")
+    for k in ("X_CLIENT_ID", "X_ACCESS_TOKEN", "X_REFRESH_TOKEN"):
+        monkeypatch.setattr(config, k, "x")
+
+    def down(m):
+        raise RuntimeError("no key")
+    monkeypatch.setattr(writeup, "_ask", down)
+    monkeypatch.setattr(social, "send_post", lambda t, reply_to=None: "id")
+    db.cache_set("x:last_draft", {"mode": "live", "posts": [
+        f"\U0001F525 Jaiden's bet of the day | Dec 28, Day 1\n\nBet\n-110 @ X\n\n{GOOD} \U0001F3D2"]}, 999)
+    assert social._history() == [{"pick_id": None, "paragraph": GOOD, "top": "\U0001F525", "end": "\U0001F3D2"}]
+    seen = social._history()
+    for d in range(14):
+        now = NOW + timedelta(days=d)
+        db.add_pick(pick(pick_key=f"d{d}", created_at=now.isoformat(timespec="seconds"),
+                         commence_time=(now + timedelta(hours=6)).isoformat()))
+        before = social._history()
+        social.draft(now, fresh=True)
+        assert social._history() == before
+        assert social.post_daily(now)["posted"] == 1
+        h = social._history()[-1]
+        assert h["top"] not in [x["top"] for x in seen[-3:]] and h["end"] not in [x["end"] for x in seen[-3:]]
+        assert writeup.repeats(h["paragraph"], [x["paragraph"] for x in seen[-7:]]) == []
+        seen.append(h)
+    assert len(social._history()) == social.HISTORY_POSTS
+    print("\n".join(f"{x['top']} {x['paragraph']} {x['end']}" for x in seen))
