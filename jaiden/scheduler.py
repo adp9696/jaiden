@@ -110,36 +110,44 @@ def warm_history() -> None:
             log.warning("history warm-up failed for %s: %s", sport, e)
 
 
-def build_ratings(sports: tuple[str, ...] = config.SPORTS) -> dict[str, dict]:
+def ratings_error(sport: str) -> str | None:
+    """Why the league's last ratings build failed, or None."""
+    return db.cache_get(f"ratings_error:{sport}") or None
+
+
+def build_ratings(sports: tuple[str, ...] = config.SPORTS, wait: bool = False) -> dict[str, dict]:
     """Nightly: the team ratings behind the model builder. One league at a time keeps memory low."""
     from jaiden.models import ratings
 
     out: dict[str, dict] = {}
-    if not _ratings_lock.acquire(blocking=False):
+    if not _ratings_lock.acquire(blocking=wait):
         return out                               # already running
     try:
         for sport in sports:
             try:
                 out[sport] = ratings.refresh(sport)
+                error = ""
             except Exception as e:
                 log.warning("ratings build failed for %s: %s", sport, e)
-                out[sport] = {"error": str(e)[:200]}
+                error = f"{type(e).__name__}: {e}"[:200]
+                out[sport] = {"error": error}
+            db.cache_set(f"ratings_error:{sport}", error, 7 * 86400)
     finally:
         _ratings_lock.release()
     log.info("ratings built: %s", out)
     return out
 
 
-def _build_missing_ratings() -> None:
+def _build_missing_ratings(sports: tuple[str, ...] = config.SPORTS) -> None:
     """After a deploy: only leagues whose file is missing or more than a day old."""
     import time
 
     from jaiden.data import cache
 
     old = lambda p: not p.exists() or time.time() - p.stat().st_mtime > 26 * 3600  # noqa: E731
-    todo = tuple(s for s in config.SPORTS if old(cache.path_for(f"ratings_{s}.npz")))
+    todo = tuple(s for s in sports if old(cache.path_for(f"ratings_{s}.npz")))
     if todo:
-        build_ratings(todo)
+        build_ratings(todo, wait=True)
 
 
 def nightly_maintenance() -> dict:
@@ -252,7 +260,10 @@ def start():
     sched.add_job(warm_history, "cron", hour=6, minute=7, id="warm_history", replace_existing=True)
     sched.add_job(build_ratings, "cron", hour=6, minute=38, id="ratings", replace_existing=True)
     if config.SAAS:
-        sched.add_job(_build_missing_ratings, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=12), id="ratings_now")
+        # the NFL is one quick download; the others wait until the history warm-up is over, to keep memory low
+        for minutes, sports in ((3, ("nfl",)), (12, ("nba", "mlb", "nhl"))):
+            sched.add_job(_build_missing_ratings, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=minutes),
+                          args=[sports], id=f"ratings_now_{minutes}")
     sched.add_job(nightly_maintenance, "cron", hour=3, minute=41, id="maintenance", replace_existing=True)
     sched.add_job(nightly_maintenance, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=1), id="maintenance_now")
     sched.add_job(disk_guard, "interval", minutes=30, id="disk_guard", replace_existing=True)

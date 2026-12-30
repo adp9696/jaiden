@@ -16,7 +16,9 @@ from jaiden import config
 from jaiden.models import ratings
 
 MAX_WEIGHT = 10
-MAX_PER_DAY = 5
+# Most bets per period. NFL weeks run Thursday to Wednesday; three a week lost less than five on past seasons.
+MAX_BETS = {"nfl": (3, "week"), "nba": (5, "day"), "mlb": (5, "day"), "nhl": (5, "day")}
+SHOW_FROM = 2022             # first season in the results; older ones are only learned from
 MIN_GAP = {"nfl": 2.0, "nba": 3.0, "mlb": 0.04, "nhl": 0.04}     # points against the spread, or win probability
 MIN_LEARN = 200              # finished games needed before a season can be tested
 SPREAD_PRICE = -110          # assumed for past spreads: their prices weren't stored
@@ -93,7 +95,8 @@ def predict(sport: str, weights: dict[str, int], data: dict[str, np.ndarray]) ->
 
 
 def choose(sport: str, p: dict[str, np.ndarray], data: dict[str, np.ndarray], keep: np.ndarray) -> dict[str, np.ndarray]:
-    """The bets among the games in `keep`: up to five a day, biggest disagreement first. Sides: 1 home, -1 away."""
+    """The bets among the games in `keep`, in date order: the biggest disagreements of each day (NFL: week), up to the
+    league's limit. Sides: 1 home, -1 away."""
     if sport in config.ML_SPORTS:
         ih, ia = _implied(data["home_ml"].astype(float)), _implied(data["away_ml"].astype(float))
         gap = p["home_prob"] - ih / (ih + ia)
@@ -107,10 +110,12 @@ def choose(sport: str, p: dict[str, np.ndarray], data: dict[str, np.ndarray], ke
         playable = np.ones(len(gap), bool)
     size = np.abs(np.nan_to_num(gap.astype(float)))
     idx = np.flatnonzero(keep & playable & (size >= MIN_GAP[sport]))
-    idx = idx[np.lexsort((data["game_id"][idx], -size[idx], data["day"][idx]))]
-    days = data["day"][idx]
-    starts = np.searchsorted(days, days)         # position of each day's first bet
-    idx = idx[np.arange(len(idx)) - starts < MAX_PER_DAY]
+    limit, per = MAX_BETS[sport]
+    period = data["day"] // 7 if per == "week" else data["day"]      # day 0 was a Thursday
+    idx = idx[np.lexsort((data["game_id"][idx], -size[idx], period[idx]))]
+    starts = np.searchsorted(period[idx], period[idx])               # position of each period's first bet
+    idx = idx[np.arange(len(idx)) - starts < limit]
+    idx = idx[np.lexsort((-size[idx], data["day"][idx]))]
     return {"idx": idx, "side": np.sign(gap[idx]).astype(int), "gap": gap[idx], "price": price[idx]}
 
 
@@ -125,15 +130,16 @@ def grade(sport: str, bets: dict[str, np.ndarray], data: dict[str, np.ndarray]) 
 
 def coverage(sport: str) -> dict[str, Any]:
     """How much priced, rated history a league has, and whether that is enough to open its builder."""
+    needs = min(MIN_SEASONS, OPEN_EARLY.get(sport, MIN_SEASONS))
     data = ratings.load(sport)
-    if data is None:
-        return {"open": False, "thin": True, "seasons": 0.0, "games": 0}
+    if data is None:                             # not set up yet, which says nothing about how much history there is
+        return {"open": False, "ready": False, "needs": needs, "thin": True, "seasons": 0.0, "games": 0}
     line = np.isfinite(data["home_ml"]) if sport in config.ML_SPORTS else np.isfinite(data["spread"])
     ok = line & np.isfinite(data["margin"]) & (data["covered"] | (sport == "nfl"))
-    ok &= data["season"] > data["season"].min()
+    ok &= (data["season"] > data["season"].min()) & (data["season"] >= SHOW_FROM)
     n = round(int(ok.sum()) / FULL_SEASON[sport], 1)
     by = {int(s): int((ok & (data["season"] == s)).sum()) for s in np.unique(data["season"])}
-    return {"open": n >= min(MIN_SEASONS, OPEN_EARLY.get(sport, MIN_SEASONS)), "thin": n < MIN_SEASONS, "seasons": n, "games": int(ok.sum()), "by_season": by}
+    return {"open": n >= needs, "ready": True, "needs": needs, "thin": n < MIN_SEASONS, "seasons": n, "games": int(ok.sum()), "by_season": by}
 
 
 def _day(n: int) -> str:
@@ -166,7 +172,7 @@ def backtest(sport: str, weights: dict[str, Any], recent: int = 6) -> dict[str, 
     if data is None:
         raise LookupError("This league's history is still being prepared.")
     p = predict(sport, weights, data)
-    keep = np.isfinite(data["margin"]) & (data["covered"] | (sport == "nfl"))
+    keep = np.isfinite(data["margin"]) & (data["covered"] | (sport == "nfl")) & (data["season"] >= SHOW_FROM)
     bets = choose(sport, p, data, keep)
     units = grade(sport, bets, data)
     i = bets["idx"]
@@ -194,4 +200,5 @@ def backtest(sport: str, weights: dict[str, Any], recent: int = 6) -> dict[str, 
         out.append(b)
     return {"sport": sport, "weights": weights, **_tally(units), "verdict": verdict(units), "curve": curve, "recent": out,
             "seasons": [{"season": int(s), **_tally(units[season == s])} for s in np.unique(season)[::-1]],
+            "limit": MAX_BETS[sport][0], "per": MAX_BETS[sport][1],
             "market": "moneyline" if sport in config.ML_SPORTS else "spread"}

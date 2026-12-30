@@ -2,7 +2,7 @@
 (() => {
   const NAMES = { nfl: "NFL", nba: "NBA", mlb: "MLB", nhl: "NHL" };
   const DEFAULT = 5;
-  let info = null, sport = null, editing = null, timer = null, asked = 0;
+  let info = null, sport = null, editing = null, timer = null, asked = 0, recheck = null;
   const drafts = {};                      // unsaved slider positions per league
   const signed = (v, d = 1) => (v > 0 ? "+" : "") + Number(v).toFixed(d);
   const league = () => info.leagues.find((l) => l.sport === sport);
@@ -13,15 +13,43 @@
     info = await api("/api/models");
     if (!sport) sport = (info.leagues.find((l) => l.open) || info.leagues[0]).sport;
     render();
+    watch();
   };
 
-  function render() {
+  /* While a league is being set up, look again every 30 seconds and open it without a reload. */
+  function watch() {
+    clearTimeout(recheck);
+    if (!info.leagues.some((l) => l.state === "setup")) return;
+    recheck = setTimeout(async () => {
+      if ($("#view-models").classList.contains("active") && !document.hidden) {
+        try {
+          const was = league(), next = await api("/api/models");
+          info = next;
+          if (JSON.stringify(was) === JSON.stringify(league())) renderLeagues(); else render();
+        } catch { /* try again next time */ }
+      }
+      watch();
+    }, 30000);
+  }
+
+  function soonText(l) {
+    const n = NAMES[l.sport];
+    if (l.state === "setup") return `Setting up ${n}. This usually takes 10 to 30 minutes after an update. The page will open it when it's ready.`;
+    if (l.state === "failed") return `${n} setup didn't finish. It will try again overnight.${l.error ? ` (${l.error})` : ""}`;
+    return `${n} models are coming. Jaiden needs ${l.needs} seasons of past prices to test them on and has ${l.seasons.toFixed(1)} so far.`;
+  }
+
+  function renderLeagues() {
     $("#mbLeagues").innerHTML = info.leagues.map((l) => `<button type="button" role="tab" data-league="${l.sport}"
-      aria-selected="${l.sport === sport}">${NAMES[l.sport]}${l.open ? "" : `<small>Soon</small>`}</button>`).join("");
+      aria-selected="${l.sport === sport}">${NAMES[l.sport]}${l.open ? "" : `<small>${l.state === "setup" ? "Setting up" : "Soon"}</small>`}</button>`).join("");
+  }
+
+  function render() {
+    renderLeagues();
     const l = league();
     $("#mbSoon").hidden = l.open;
     $("#mbGrid").hidden = !l.open;
-    if (!l.open) $("#mbSoonText").textContent = `${NAMES[sport]} models are coming. Jaiden needs two seasons of past prices to test them on and has ${l.seasons.toFixed(1)} so far.`;
+    if (!l.open) $("#mbSoonText").textContent = soonText(l);
     $("#mbMarket").textContent = l.market === "spread" ? "Bets against the spread" : "Bets on the winner (moneyline)";
     const w = drafts[sport] ||= Object.fromEntries(l.factors.map((f) => [f.key, DEFAULT]));
     $("#mbSliders").innerHTML = l.factors.map((f) => `
@@ -63,13 +91,15 @@
       } catch (e) { if (mine === asked) message(e.message); }
     }, wait);
   }
-  function message(text) { asked++; $("#mbMini").innerHTML = ""; $("#mbResults").innerHTML = `<p class="mb-empty">${esc(text)}</p>`; }
+  function message(text) { asked++; $("#mbMini").innerHTML = $("#mbSince").textContent = ""; $("#mbResults").innerHTML = `<p class="mb-empty">${esc(text)}</p>`; }
 
   function results(r) {
     if (!r.bets) return message("These sliders never disagree with the sportsbooks enough to bet. Try a different mix.");
     const tone = r.units > 0 ? "good" : r.units < 0 ? "bad" : "";
     const record = `${r.wins}-${r.losses}${r.pushes ? `-${r.pushes}` : ""}`;
-    $("#mbMini").innerHTML = `<span>Past seasons</span><span><b class="${tone}">${signed(r.units)} units</b> · ${record}</span>`;
+    const since = `Since ${seasonName(r.seasons.at(-1).season)}`;
+    $("#mbSince").textContent = since;
+    $("#mbMini").innerHTML = `<span>${since}</span><span><b class="${tone}">${signed(r.units)} units</b> · ${record}</span>`;
     const open = $$("#mbResults details").map((d) => d.open);
     $("#mbResults").innerHTML = `
       <div class="mb-stats">
@@ -88,7 +118,7 @@
           <div><b>${esc(b.team)} ${r.market === "spread" ? (b.line === 0 ? "pick'em" : signed(b.line).replace(".0", "")) : signed(b.price, 0)}</b>
           <small>${esc(b.away)} at ${esc(b.home)}, ${day(b.day)}. ${r.market === "spread" ? margin(b) : `Your model gave ${esc(b.team)} a ${b.model}% chance.`}</small></div></li>`).join("")}
       </ul></details>
-      <p class="mb-fine">One unit per bet, up to five a day. ${r.market === "spread" ? "Past spreads are graded at -110. " : ""}Injuries aren't included. Sliders tuned to the past usually look better than they are.</p>`;
+      <p class="mb-fine">One unit per bet, up to ${{ 3: "three", 5: "five" }[r.limit] || r.limit} a ${r.per}. ${r.market === "spread" ? "Past spreads are graded at -110. " : ""}Injuries aren't included. Sliders tuned to the past usually look better than they are.</p>`;
     $$("#mbResults details").forEach((d, i) => { d.open = !!open[i]; });     // moving a slider doesn't close them
     chart($("#mbChart"), $("#mbTip"), r.curve);
   }

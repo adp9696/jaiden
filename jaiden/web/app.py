@@ -583,7 +583,10 @@ def models_page(user: dict[str, Any] = Depends(model_user)) -> dict[str, Any]:
     leagues = []
     for s in ("nfl", "nba", "mlb", "nhl"):
         cov = engine.coverage(s)
-        leagues.append({"sport": s, "open": cov["open"], "thin": cov["thin"], "seasons": cov["seasons"],
+        error = None if cov["ready"] else scheduler.ratings_error(s)
+        leagues.append({"sport": s, "open": cov["open"], "thin": cov["thin"], "seasons": cov["seasons"], "needs": cov["needs"],
+                        "state": "ready" if cov["ready"] else "failed" if error else "setup",
+                        "error": error if user.get("is_admin") else None,
                         "market": "moneyline" if s in config.ML_SPORTS else "spread",
                         "factors": [{"key": f.key, "label": f.label, "about": f.about} for f in ratings.FACTORS[s]]})
     return {"leagues": leagues, "models": [_show_model(m) for m in db.list_models(user["id"])],
@@ -631,7 +634,7 @@ def models_delete(model_id: int, user: dict[str, Any] = Depends(model_user)) -> 
 @app.get("/api/admin/models")
 def admin_models(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
     """How much tested history each league has, and whether its builder is open."""
-    return {s: engine.coverage(s) for s in config.SPORTS}
+    return {s: {**engine.coverage(s), "last_error": scheduler.ratings_error(s)} for s in config.SPORTS}
 
 
 @app.post("/api/admin/models/build")

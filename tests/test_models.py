@@ -102,9 +102,26 @@ def test_moneyline_bets_pay_the_stored_price_and_skip_long_shots():
 
 def test_only_the_five_biggest_gaps_a_day():
     n = 8
-    d = fake("nfl", margin=[1] * n, spread=[0] * n)
+    d = fake("nba", margin=[1] * n, spread=[0] * n)
     p = {"margin": np.arange(3.0, 3.0 + n), "home_prob": np.zeros(n)}
-    assert sorted(engine.choose("nfl", p, d, np.ones(n, bool))["idx"].tolist()) == [3, 4, 5, 6, 7]
+    assert sorted(engine.choose("nba", p, d, np.ones(n, bool))["idx"].tolist()) == [3, 4, 5, 6, 7]
+
+
+def test_the_nfl_makes_three_bets_a_week_thursday_to_wednesday():
+    day = lambda s: (pd.Timestamp(s) - pd.Timestamp("1970-01-01")).days  # noqa: E731
+    days = [day(x) for x in ("2026-12-24", "2026-12-27", "2026-12-27", "2026-12-28", "2026-12-31")]   # Thu Sun Sun Mon, next Thu
+    d = {**fake("nfl", margin=[1] * 5, spread=[0] * 5), "day": np.array(days)}
+    p = {"margin": np.array([6.0, 3.0, 9.0, 5.0, 2.5]), "home_prob": np.zeros(5)}
+    assert engine.choose("nfl", p, d, np.ones(5, bool))["idx"].tolist() == [0, 2, 3, 4]              # in date order
+
+
+def test_seasons_before_2022_are_learned_from_but_never_shown(built, monkeypatch):
+    before = engine.predict("nfl", W, ratings.load("nfl"))["margin"]
+    monkeypatch.setattr(engine, "SHOW_FROM", 2024)
+    r = engine.backtest("nfl", W)
+    assert [s["season"] for s in r["seasons"]] == [2026, 2025, 2024] and r["curve"][0]["day"] >= "2024"
+    assert min(s for s, n in engine.coverage("nfl")["by_season"].items() if n) == 2024
+    assert np.array_equal(before, engine.predict("nfl", W, ratings.load("nfl"))["margin"], equal_nan=True)
 
 
 def test_a_slider_that_matters_finds_the_better_team(built):
@@ -266,6 +283,38 @@ def test_nhl_opens_early_and_says_its_test_is_thin(monkeypatch):
     assert not engine.coverage("nhl")["open"]
     monkeypatch.setattr(ratings, "load", lambda s: games(3000))
     assert not engine.coverage("nhl")["thin"]
+
+
+def test_the_page_says_setting_up_failed_or_short_on_history(api, monkeypatch):
+    state = lambda s: next(x for x in api.get("/api/models").json()["leagues"] if x["sport"] == s)  # noqa: E731
+    assert state("nba")["state"] == "setup" and state("nfl")["state"] == "ready"
+    real = ratings.refresh
+
+    def broken(sport):
+        raise cache.SourceError("host down")
+    monkeypatch.setattr(ratings, "refresh", broken)
+    scheduler.build_ratings(("nba",))
+    assert state("nba")["state"] == "failed" and "host down" in state("nba")["error"]
+    web.app.dependency_overrides[web.current_user] = lambda: {"id": "u", "plan": "free", "is_admin": 0}
+    monkeypatch.setattr(config, "MODELS_OPEN", True)
+    try:
+        assert state("nba")["state"] == "failed" and state("nba")["error"] is None      # details are for admins
+    finally:
+        web.app.dependency_overrides.clear()
+    monkeypatch.setattr(ratings, "refresh", lambda s: {"games": 1})
+    scheduler.build_ratings(("nba",))
+    assert scheduler.ratings_error("nba") is None
+    monkeypatch.setattr(ratings, "refresh", real)
+    monkeypatch.setattr(engine, "MIN_SEASONS", 99)
+    assert (state("nfl")["state"], state("nfl")["open"], state("nfl")["needs"]) == ("ready", False, 99)
+
+
+def test_after_a_deploy_only_missing_leagues_are_built(built, monkeypatch):
+    done = []
+    monkeypatch.setattr(ratings, "refresh", lambda s: done.append(s) or {})
+    scheduler._build_missing_ratings(("nfl",))
+    scheduler._build_missing_ratings(("nba", "mlb"))
+    assert done == ["nba", "mlb"]
 
 
 def test_history_not_ready(api):
