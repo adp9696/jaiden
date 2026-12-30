@@ -84,6 +84,10 @@ MIN_VOTERS = 2                       # books needed for any blend
 VOTER_HOLD_RANGE = (-2.0, 10.0)      # percent margin; outside it a quote is stale or too thin to trust
 EXCHANGES = frozenset({"novig", "kalshi", "prophetx"})
 
+# --- model builder (jaiden/models/) ------------------------------------------------------------------
+# Until it is finished only admins see the Models page. Set JAIDEN_MODELS=on to open it to everyone.
+MODELS_OPEN = os.getenv("JAIDEN_MODELS", "admin").strip().lower() == "on"
+
 # --- public track record ---------------------------------------------------------------------------
 # A daily, automatic, hash-chained ledger of Jaiden's own picks (game lines and player props), graded from final
 # results. Hosted by default; costs Odds API credits, so it needs a paid Odds API plan.

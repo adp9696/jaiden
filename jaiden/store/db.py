@@ -183,6 +183,19 @@ CREATE TABLE IF NOT EXISTS memory_stores (
     user_id TEXT PRIMARY KEY,
     store_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    root_id INTEGER,
+    version INTEGER NOT NULL DEFAULT 1,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sport TEXT NOT NULL,
+    weights TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_models_user ON models(user_id, status);
 CREATE TABLE IF NOT EXISTS api_usage (
     month TEXT NOT NULL,
     api TEXT NOT NULL,
@@ -826,6 +839,63 @@ def yearly_paying() -> dict[str, int]:
         return {r["plan"]: r["n"] for r in c.execute(
             "SELECT plan, COUNT(*) n FROM users WHERE billing_interval='year' AND subscription_status='active' "
             "GROUP BY plan").fetchall()}
+
+
+# ---------------------------------------------------------------- betting models
+# A saved model's sliders never change: new sliders are a new row (same root_id, next version) with its own record, and
+# the old row is marked "replaced". Deleting marks it "retired". Rows are never removed.
+def _model(row: sqlite3.Row) -> dict[str, Any]:
+    return {**dict(row), "weights": json.loads(row["weights"])}
+
+
+def add_model(user_id: str, name: str, sport: str, weights: dict[str, int], limit: int) -> dict[str, Any] | None:
+    """Save a new model, or return None when the user already has `limit` active ones."""
+    with connect() as c:
+        n = c.execute("SELECT COUNT(*) FROM models WHERE user_id=? AND status='active'", (user_id,)).fetchone()[0]
+        if n >= limit:
+            return None
+        cur = c.execute("INSERT INTO models(user_id, name, sport, weights, created_at) VALUES(?,?,?,?,?)",
+                        (user_id, name, sport, json.dumps(weights), now_iso()))
+        c.execute("UPDATE models SET root_id=id WHERE id=?", (cur.lastrowid,))
+        return _model(c.execute("SELECT * FROM models WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def get_model(model_id: int) -> dict[str, Any] | None:
+    with connect() as c:
+        row = c.execute("SELECT * FROM models WHERE id=?", (model_id,)).fetchone()
+    return _model(row) if row else None
+
+
+def list_models(user_id: str | None = None, status: str = "active") -> list[dict[str, Any]]:
+    sql, args = "SELECT * FROM models WHERE status=?", [status]
+    if user_id is not None:
+        sql, args = sql + " AND user_id=?", [*args, user_id]
+    with connect() as c:
+        return [_model(r) for r in c.execute(sql + " ORDER BY id DESC", args).fetchall()]
+
+
+def change_model(model_id: int, name: str, weights: dict[str, int]) -> dict[str, Any] | None:
+    """Rename an active model, or start its next version when the sliders changed. None if it isn't active."""
+    with connect() as c:
+        row = c.execute("SELECT * FROM models WHERE id=? AND status='active'", (model_id,)).fetchone()
+        if not row:
+            return None
+        if json.loads(row["weights"]) == weights:
+            c.execute("UPDATE models SET name=? WHERE id=?", (name, model_id))
+            new_id = model_id
+        else:
+            now = now_iso()
+            c.execute("UPDATE models SET status='replaced', ended_at=? WHERE id=?", (now, model_id))
+            new_id = c.execute(
+                "INSERT INTO models(root_id, version, user_id, name, sport, weights, created_at) VALUES(?,?,?,?,?,?,?)",
+                (row["root_id"], row["version"] + 1, row["user_id"], name, row["sport"], json.dumps(weights), now)).lastrowid
+        return _model(c.execute("SELECT * FROM models WHERE id=?", (new_id,)).fetchone())
+
+
+def retire_model(model_id: int) -> bool:
+    with connect() as c:
+        return c.execute("UPDATE models SET status='retired', ended_at=? WHERE id=? AND status='active'",
+                         (now_iso(), model_id)).rowcount == 1
 
 
 # ---------------------------------------------------------------- track record (picks)

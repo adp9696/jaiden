@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import calendar
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 
 from jaiden import config
@@ -16,6 +17,9 @@ from jaiden.store import db
 
 log = logging.getLogger("jaiden.scheduler")
 SNAPSHOT_MARKETS = {"nfl": "spreads,totals", "nba": "spreads,totals", "mlb": "h2h,totals", "nhl": "h2h,totals"}
+
+
+_ratings_lock = threading.Lock()
 
 
 def memory_mb() -> int | None:
@@ -104,6 +108,38 @@ def warm_history() -> None:
             history.games(sport)
         except Exception as e:  # pragma: no cover - logged for the operator
             log.warning("history warm-up failed for %s: %s", sport, e)
+
+
+def build_ratings(sports: tuple[str, ...] = config.SPORTS) -> dict[str, dict]:
+    """Nightly: the team ratings behind the model builder. One league at a time keeps memory low."""
+    from jaiden.models import ratings
+
+    out: dict[str, dict] = {}
+    if not _ratings_lock.acquire(blocking=False):
+        return out                               # already running
+    try:
+        for sport in sports:
+            try:
+                out[sport] = ratings.refresh(sport)
+            except Exception as e:
+                log.warning("ratings build failed for %s: %s", sport, e)
+                out[sport] = {"error": str(e)[:200]}
+    finally:
+        _ratings_lock.release()
+    log.info("ratings built: %s", out)
+    return out
+
+
+def _build_missing_ratings() -> None:
+    """After a deploy: only leagues whose file is missing or more than a day old."""
+    import time
+
+    from jaiden.data import cache
+
+    old = lambda p: not p.exists() or time.time() - p.stat().st_mtime > 26 * 3600  # noqa: E731
+    todo = tuple(s for s in config.SPORTS if old(cache.path_for(f"ratings_{s}.npz")))
+    if todo:
+        build_ratings(todo)
 
 
 def nightly_maintenance() -> dict:
@@ -214,6 +250,9 @@ def start():
     for hour in (2, 3, 5):
         sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)
     sched.add_job(warm_history, "cron", hour=6, minute=7, id="warm_history", replace_existing=True)
+    sched.add_job(build_ratings, "cron", hour=6, minute=38, id="ratings", replace_existing=True)
+    if config.SAAS:
+        sched.add_job(_build_missing_ratings, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=12), id="ratings_now")
     sched.add_job(nightly_maintenance, "cron", hour=3, minute=41, id="maintenance", replace_existing=True)
     sched.add_job(nightly_maintenance, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=1), id="maintenance_now")
     sched.add_job(disk_guard, "interval", minutes=30, id="disk_guard", replace_existing=True)

@@ -25,6 +25,7 @@ from jaiden import tools as tool_pkg
 from jaiden.agent import runner
 from jaiden.analytics import odds_math as om
 from jaiden.data import odds_api
+from jaiden.models import engine, ratings
 from jaiden.store import db
 
 logging.basicConfig(level=logging.INFO)
@@ -93,6 +94,16 @@ def admin_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return user
 
 
+def _can_model(user: dict[str, Any]) -> bool:
+    return config.MODELS_OPEN or bool(user.get("is_admin"))
+
+
+def model_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if not _can_model(user):
+        raise HTTPException(404, "Not found")
+    return user
+
+
 def _own_chat(chat_id: str, user: dict[str, Any]) -> dict[str, Any]:
     chat = db.get_chat(chat_id)
     if not chat or chat["user_id"] != user["id"]:
@@ -155,6 +166,15 @@ class ResetIn(BaseModel):
     password: str
 
 
+class ModelTestIn(BaseModel):
+    sport: str
+    weights: dict[str, int]
+
+
+class ModelIn(ModelTestIn):
+    name: str
+
+
 class CheckoutIn(BaseModel):
     plan: str
     interval: str = "month"
@@ -209,9 +229,10 @@ for _route, _file in PUBLIC_PAGES.items():
 # ------------------------------------------------------------------ accounts
 def _me(user: dict[str, Any]) -> dict[str, Any]:
     if not config.SAAS:
-        return {"mode": "local", "user": None, "usage": None, "plans": [], "billing": False}
+        return {"mode": "local", "user": None, "usage": None, "plans": [], "billing": False, "models": True}
     return {"mode": "saas", "user": auth.public_user(user), "usage": plans.usage(user), "plans": plans.public_plans(),
-            "billing": bool(config.STRIPE_SECRET_KEY) and not config.BETA, "beta": config.BETA}
+            "billing": bool(config.STRIPE_SECRET_KEY) and not config.BETA, "beta": config.BETA,
+            "models": _can_model(user)}
 
 
 @app.post("/api/auth/signup")
@@ -527,6 +548,97 @@ def call_tool(name: str, args: dict[str, Any], user: dict[str, Any] = Depends(cu
 @app.get("/api/odds/convert")
 def convert(odds: int) -> dict[str, Any]:
     return {"decimal": om.american_to_decimal(odds), "implied_prob": om.implied_prob(odds)}
+
+
+# ------------------------------------------------------------------ betting models
+def _clean_model(body: ModelIn) -> tuple[str, dict[str, int]]:
+    name = " ".join(body.name.split())
+    if not 3 <= len(name) <= 30:
+        raise HTTPException(400, "Give your model a name of 3 to 30 characters.")
+    if not name.isprintable():
+        raise HTTPException(400, "That name has characters that can't be shown.")
+    try:
+        weights = engine.clean_weights(body.sport, body.weights)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not engine.coverage(body.sport)["open"]:
+        raise HTTPException(400, f"{body.sport.upper()} models aren't open yet.")
+    return name, weights
+
+
+def _own_model(model_id: int, user: dict[str, Any]) -> dict[str, Any]:
+    m = db.get_model(model_id)
+    if not m or m["user_id"] != user["id"]:
+        raise HTTPException(404, "Model not found.")
+    return m
+
+
+def _show_model(m: dict[str, Any]) -> dict[str, Any]:
+    return {k: m[k] for k in ("id", "version", "name", "sport", "weights", "status", "created_at")}
+
+
+@app.get("/api/models")
+def models_page(user: dict[str, Any] = Depends(model_user)) -> dict[str, Any]:
+    """What the builder needs: each league's sliders and whether it is open, plus the user's own models."""
+    leagues = []
+    for s in ("nfl", "nba", "mlb", "nhl"):
+        cov = engine.coverage(s)
+        leagues.append({"sport": s, "open": cov["open"], "seasons": cov["seasons"],
+                        "market": "moneyline" if s in config.ML_SPORTS else "spread",
+                        "factors": [{"key": f.key, "label": f.label, "about": f.about} for f in ratings.FACTORS[s]]})
+    return {"leagues": leagues, "models": [_show_model(m) for m in db.list_models(user["id"])],
+            "limit": plans.model_limit(user)}
+
+
+@app.post("/api/models/test")
+def models_test(body: ModelTestIn, _: dict[str, Any] = Depends(model_user)) -> dict[str, Any]:
+    try:
+        return engine.backtest(body.sport, body.weights)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(503, str(e))
+
+
+@app.post("/api/models")
+def models_save(body: ModelIn, user: dict[str, Any] = Depends(model_user)) -> dict[str, Any]:
+    name, weights = _clean_model(body)
+    limit = plans.model_limit(user)
+    m = db.add_model(user["id"], name, body.sport, weights, limit)
+    if m is None:
+        raise HTTPException(402, f"Your plan includes {limit} active model{'s' if limit != 1 else ''}. Delete one to save another.")
+    return _show_model(m)
+
+
+@app.put("/api/models/{model_id}")
+def models_change(model_id: int, body: ModelIn, user: dict[str, Any] = Depends(model_user)) -> dict[str, Any]:
+    old = _own_model(model_id, user)
+    name, weights = _clean_model(body)
+    if body.sport != old["sport"]:
+        raise HTTPException(400, "A model can't change leagues. Save a new one instead.")
+    m = db.change_model(model_id, name, weights)
+    if m is None:
+        raise HTTPException(409, "This version is no longer active.")
+    return _show_model(m)
+
+
+@app.delete("/api/models/{model_id}")
+def models_delete(model_id: int, user: dict[str, Any] = Depends(model_user)) -> dict[str, bool]:
+    _own_model(model_id, user)
+    return {"ok": db.retire_model(model_id)}
+
+
+@app.get("/api/admin/models")
+def admin_models(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """How much tested history each league has, and whether its builder is open."""
+    return {s: engine.coverage(s) for s in config.SPORTS}
+
+
+@app.post("/api/admin/models/build")
+def admin_models_build(_: dict[str, Any] = Depends(admin_user)) -> dict[str, str]:
+    """Download missing team stats and rebuild every league's ratings now (free; takes several minutes)."""
+    threading.Thread(target=scheduler.build_ratings, daemon=True).start()
+    return {"started": "ratings"}
 
 
 # ------------------------------------------------------------------ public track record

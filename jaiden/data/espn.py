@@ -242,6 +242,16 @@ def history(sport: str, seasons: list[int]) -> pd.DataFrame:
 INLINE_BACKFILL = 120
 
 
+def two_way(home_ml: Any, away_ml: Any) -> bool:
+    """Is this a normal moneyline pair? ESPN's 2021-24 NHL prices are three-way (the draw after regulation is a third
+    outcome), so the two sides add up to well under 100%. Using them as moneylines makes every bet look profitable."""
+    h, a = _num(home_ml), _num(away_ml)
+    if h is None or a is None or abs(h) < 100 or abs(a) < 100:
+        return False
+    imp = lambda x: 100 / (x + 100) if x > 0 else -x / (-x + 100)  # noqa: E731
+    return 0.995 <= imp(h) + imp(a) <= 1.12
+
+
 def attach_lines(rows: list[dict[str, Any]], sport: str, inline: int = INLINE_BACKFILL) -> None:
     done = sorted((r for r in rows if r.get("completed") and r.get("espn_id")), key=lambda r: r.get("date") or "",
                   reverse=True)
@@ -252,6 +262,80 @@ def attach_lines(rows: list[dict[str, Any]], sport: str, inline: int = INLINE_BA
         for k, v in (lines.get(r["espn_id"]) or {}).items():
             if r.get(k) is None:
                 r[k] = v
+        if r.get("home_ml") is not None and r.get("away_ml") is not None and not two_way(r["home_ml"], r["away_ml"]):
+            r["home_ml"] = r["away_ml"] = None
+
+
+# ---------------------------------------------------------------- team stats per game (for the model builder)
+# What the daily scoreboard carries for each side. Kept apart from the games table so that stays small.
+TEAM_STATS = {
+    "nba": {"fgm": "fieldGoalsMade", "fga": "fieldGoalsAttempted", "tpm": "threePointFieldGoalsMade",
+            "fta": "freeThrowsAttempted", "reb": "rebounds"},
+    "nhl": {"sv": "saves"},
+    "mlb": {"h": "hits"},
+}
+
+
+def parse_team_stats(ev: dict[str, Any], sport: str) -> dict[str, Any] | None:
+    """{id, h: {...}, a: {...}} for one game: its box-score totals once final, and the probable pitchers."""
+    comp = (ev.get("competitions") or [{}])[0]
+    out: dict[str, Any] = {"id": str(ev.get("id"))}
+    final = bool((comp.get("status") or {}).get("type", {}).get("completed"))
+    for c in comp.get("competitors") or []:
+        side = {}
+        if final:
+            have = {s.get("name"): _num(s.get("displayValue")) for s in c.get("statistics") or []}
+            side = {k: have.get(name) for k, name in TEAM_STATS[sport].items() if have.get(name) is not None}
+        if sport == "mlb":
+            p = next(iter(c.get("probables") or []), None)
+            if p and p.get("athlete"):
+                side["sp"] = p["athlete"].get("displayName")
+        out["h" if c.get("homeAway") == "home" else "a"] = side
+    return out if "h" in out and "a" in out else None
+
+
+def _stats_key(sport: str, season: int) -> str:
+    return f"espnstats:{sport}:{season}"
+
+
+def backfill_team_stats(sport: str, season: int, max_days: int = 400, workers: int = 4) -> int:
+    """Download team stats for up to `max_days` days of a season that aren't stored yet. Days settle after two days;
+    newer ones, and the next two days' probable pitchers, are fetched again each time. Returns the days fetched."""
+    start, end = SEASON_WINDOW[sport](season)
+    today = datetime.now(timezone.utc).date()
+    saved = db.cache_get(_stats_key(sport, season)) or {"days": [], "games": {}}
+    done = set(saved["days"])
+    end = min(end, today + timedelta(days=2))
+    todo = [d for d in (start + timedelta(days=i) for i in range((end - start).days + 1)) if d.isoformat() not in done]
+    todo = todo[::-1][:max_days]                 # newest first
+
+    def one(day: date) -> list[dict[str, Any]] | None:
+        try:
+            data = cache.get_json(f"{BASE}/{PATH[sport]}/scoreboard",
+                                  params={"dates": day.strftime("%Y%m%d"), "limit": 300}, ttl=0)
+        except cache.SourceError:
+            return None
+        return [g for g in (parse_team_stats(ev, sport) for ev in data.get("events", [])) if g]
+
+    n = 0
+    for i in range(0, len(todo), 40):            # save as we go, so a restart doesn't lose the night's work
+        part = todo[i:i + 40]
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for day, got in zip(part, ex.map(one, part)):
+                if got is None:
+                    continue
+                n += 1
+                saved["games"].update({g["id"]: {"h": g["h"], "a": g["a"]} for g in got})
+                if day < today - timedelta(days=2):
+                    done.add(day.isoformat())
+        saved["days"] = sorted(done)
+        db.cache_set(_stats_key(sport, season), saved, cache.TTL_FOREVER)
+    return n
+
+
+def team_stats(sport: str, season: int) -> dict[str, dict[str, Any]]:
+    """Stored stats by ESPN game id (may be incomplete while the backfill is running)."""
+    return (db.cache_get(_stats_key(sport, season)) or {}).get("games", {})
 
 
 def to_games_frame(rows: list[dict[str, Any]], sport: str) -> pd.DataFrame:

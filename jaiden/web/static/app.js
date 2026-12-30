@@ -66,6 +66,7 @@ function show(view) {
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   $("#sidebar").classList.remove("open");
   if (view === "bets") loadBets();
+  if (view === "models") loadModels().catch((e) => toast(e.message));
   if (view === "profile") loadProfileForm();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
@@ -644,6 +645,7 @@ function renderAccount() {
 async function loadMe() {
   try { me = await api("/api/me"); } catch { me = me || { mode: "local" }; }
   renderAccount();
+  $("#modelsTab").hidden = !me.models;
   return me;
 }
 function limitCard(message, plan) {

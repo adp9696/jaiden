@@ -31,6 +31,9 @@
       <button data-view="chat" class="active">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Chat
       </button>
+      <button data-view="models" id="modelsTab" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Models
+      </button>
       <button data-view="bets">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/></svg>My Bets
       </button>
@@ -120,6 +123,38 @@
       </div>
     </section>
 
+    <!-- MODELS -->
+    <section class="view" id="view-models">
+      <header class="page-head">
+        <h1>Build a model</h1>
+        <p>Pick a league and decide what matters. Jaiden turns it into a betting model and shows how it would have done.</p>
+      </header>
+      <div class="mb-mine" id="mbMineWrap" hidden>
+        <div class="mb-label">My models <span id="mbCount"></span></div>
+        <div class="mb-chips" id="mbMine"></div>
+      </div>
+      <div class="mb-leagues" id="mbLeagues" role="tablist" aria-label="League"></div>
+      <div class="card" id="mbSoon" hidden><p class="mb-empty" id="mbSoonText"></p></div>
+      <div class="mb-grid" id="mbGrid">
+        <form class="card mb-build" id="mbForm">
+          <div class="card-head"><h2>What matters most?</h2><span class="sub" id="mbMarket"></span></div>
+          <div id="mbSliders"></div>
+          <div class="mb-save">
+            <label for="mbName">Model name</label>
+            <input id="mbName" name="name" minlength="3" maxlength="30" required placeholder="Air Raid" autocomplete="off">
+            <button type="submit" class="primary" id="mbSave">Save model</button>
+            <button type="button" class="mb-delete" id="mbDelete" hidden>Delete</button>
+          </div>
+          <p class="hint" id="mbNote"></p>
+          <div class="mb-mini" id="mbMini"></div>
+        </form>
+        <div class="card mb-past">
+          <div class="card-head"><h2>Past seasons</h2></div>
+          <div id="mbResults" aria-live="polite"><p class="mb-empty">Testing…</p></div>
+        </div>
+      </div>
+    </section>
+
     <!-- BETS -->
     <section class="view" id="view-bets">
       <header class="page-head">
@@ -194,5 +229,6 @@
 </dialog>
 <script src="/static/books.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/builder.js"></script>
 </body>
 </html>

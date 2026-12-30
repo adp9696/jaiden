@@ -149,6 +149,27 @@ def _load_weekly(season: int) -> pd.DataFrame:
     return df
 
 
+TEAM_WEEK_URL = "https://github.com/nflverse/nflverse-data/releases/download/stats_team/stats_team_week_{season}.csv"
+TEAM_WEEK_COLUMNS = frozenset({"season", "game_id", "team", "attempts", "sacks_suffered", "passing_epa", "carries",
+                               "rushing_epa", "passing_interceptions", "sack_fumbles_lost", "rushing_fumbles_lost",
+                               "receiving_fumbles_lost"})
+
+
+def team_weekly(season: int) -> pd.DataFrame:
+    """One row per team per game: pass and run plays, their expected points added, and giveaways."""
+    ttl = MEM_TTL if season >= current_season() else cache.TTL_DAY * 30
+    df = cache.get_csv(TEAM_WEEK_URL.format(season=season), ttl=ttl, usecols=lambda c: c in TEAM_WEEK_COLUMNS)
+    if df.empty:
+        return df
+    n = lambda c: df[c].fillna(0) if c in df else 0.0  # noqa: E731
+    return pd.DataFrame({
+        "game_id": df["game_id"], "team": df["team"].map(lambda c: teams.NFL_LEGACY.get(c, c)),
+        "pass_n": n("attempts") + n("sacks_suffered"), "pass_epa": n("passing_epa"),
+        "run_n": n("carries"), "run_epa": n("rushing_epa"),
+        "lost": n("passing_interceptions") + n("sack_fumbles_lost") + n("rushing_fumbles_lost") + n("receiving_fumbles_lost"),
+    })
+
+
 def player_log(name: str, stat: str, seasons: list[int] | None = None) -> dict:
     col = PROP_STATS.get(stat.lower().replace(" ", "_"), stat)
     seasons = seasons or [current_season() - 1, current_season()]

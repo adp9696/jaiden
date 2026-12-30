@@ -19,11 +19,12 @@ class Plan:
     agent: str          # key into config.MODELS
     blurb: str
     annual_price: int = 0   # USD per year when billed yearly (0 = no yearly option)
+    models: int = 1         # active betting models
 
 
 PLANS: dict[str, Plan] = {
     "free": Plan("free", "Free", 0, 3, "week", "sonnet", "Try Jaiden on a few questions a week"),
-    "pro": Plan("pro", "Pro", 59, 120, "month", "sonnet", "Everything Jaiden does, for serious bettors", 449),
+    "pro": Plan("pro", "Pro", 59, 120, "month", "sonnet", "Everything Jaiden does, for serious bettors", 449, models=10),
 }
 PAID = ("pro",)
 RETIRED = {"sharp": "pro"}  # plans we no longer sell; existing subscribers are treated as Pro
@@ -42,6 +43,13 @@ def effective_plan(user: dict[str, Any]) -> Plan:
     if key in PAID and user.get("subscription_status") not in ACTIVE_STATUSES:
         key = "free"
     return PLANS.get(key, PLANS["free"])
+
+
+def model_limit(user: dict[str, Any]) -> int:
+    """How many active models a user may have. Admins and the local app get the largest plan's number."""
+    if not config.SAAS or user.get("is_admin"):
+        return max(p.models for p in PLANS.values())
+    return effective_plan(user).models
 
 
 def _parse(ts: str | None) -> datetime | None:
