@@ -609,12 +609,9 @@ def admin_x_check(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
 
 
 @app.post("/api/admin/x/draft")
-def admin_x_draft(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
-    """Draft today's thread from the ledger without posting it (works in any mode)."""
-    now = datetime.now(timezone.utc)
-    picks = social.todays_picks(now)
-    return {"picks": len(picks), "posted_picks": min(len(picks), config.X_MAX_PICKS or len(picks)),
-            "posts": social.build_thread(picks, now) if picks else []}
+def admin_x_draft(fresh: bool = False, _: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Draft the daily post without posting it (works in any mode). `fresh=1` writes it again."""
+    return social.draft(datetime.now(timezone.utc), fresh)
 
 
 # ------------------------------------------------------------------ admin

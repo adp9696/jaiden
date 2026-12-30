@@ -1,4 +1,7 @@
-"""Post the daily track-record picks to X, right after they are made.
+"""Post the bet of the day to X, right after the daily track-record picks are made.
+
+The post is the highest-EV pick with a short paragraph (jaiden/writeup.py); JAIDEN_X_STYLE=list brings back the plain
+list of top picks.
 
 Picks are priced when `tracker.generate` runs (12:30 pm ET), so posting from the same job gets the tweets out
 within moments of that price. Three modes, set with JAIDEN_X_POST:
@@ -151,7 +154,7 @@ def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = 
     cap_picks = config.X_MAX_PICKS if max_picks is None else max_picks
     trimmed = bool(cap_picks) and len(picks) > cap_picks
     if trimmed:
-        picks = sorted(picks, key=lambda p: (-(p.get("ev_pct") or 0), -(p.get("model_ev_pct") or 0), p["id"]))[:cap_picks]
+        picks = sorted(picks, key=_strength)[:cap_picks]
     picks = sorted(picks, key=lambda p: (p["commence_time"], p["id"]))
     lines = [pick_line(p) for p in picks]
     et = now.astimezone(ET)
@@ -170,6 +173,50 @@ def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = 
             body += f"\n\nFull ledger: {link}"
         posts.append(body)
     return posts
+
+
+SPORT_EMOJI = {"nhl": "\U0001F3D2", "nba": "\U0001F3C0", "nfl": "\U0001F3C8", "mlb": "\u26BE"}
+
+
+def _strength(p: dict[str, Any]) -> tuple:
+    return (-(p.get("ev_pct") or 0), -(p.get("model_ev_pct") or 0), p["id"])
+
+
+def build_writeup(picks: list[dict[str, Any]], now: datetime, reuse: bool = True) -> dict[str, Any]:
+    """The highest-EV pick with its paragraph: {text, by, facts, rejected, pick_id}. Written once per pick, so what
+    the admin previews is what gets posted (`reuse=False` writes a new one)."""
+    from jaiden import writeup
+
+    p = min(picks, key=_strength)
+    key = f"x:writeup:{p['id']}"
+    if reuse and (hit := db.cache_get(key)):
+        return hit
+    w = writeup.write(p)
+    et = now.astimezone(ET)
+    text = (f"\U0001F525 Jaiden's bet of the day | {et.strftime('%b')} {et.day}, Day {track_day(now)}\n\n"
+            f"{writeup.bet_line(p)}\n{_price(int(p['price']))} @ {BOOKS.get(p['book'], p['book'])}\n\n"
+            f"{w['text']} {SPORT_EMOJI.get(p['sport'], '')}".rstrip())
+    if config.X_LINK:
+        text += f"\n\nFull ledger: {config.X_LINK}"
+    out = {**w, "text": text, "pick_id": p["id"]}
+    db.cache_set(key, out, 5 * 86400)
+    return out
+
+
+def draft(now: datetime, fresh: bool = False) -> dict[str, Any]:
+    """What the admin previews. Before today's picks exist, a sample is written from the latest day's best pick."""
+    picks = todays_picks(now)
+    if config.X_STYLE == "list":
+        return {"picks": len(picks), "posts": build_thread(picks, now) if picks else []}
+    sample = not picks
+    if sample:
+        rows = db.list_picks(order="id DESC", limit=60)
+        day = lambda p: datetime.fromisoformat(p["created_at"]).astimezone(ET).date()  # noqa: E731
+        picks = [p for p in rows if day(p) == day(rows[0])]
+        if not picks:
+            return {"picks": 0, "posts": []}
+    w = build_writeup(picks, now, reuse=not (fresh or sample))
+    return {"sample": sample, "posts": [w["text"]], "written_by": w["by"], "facts": w["facts"], "rejected": w["rejected"]}
 
 
 def todays_picks(now: datetime) -> list[dict[str, Any]]:
@@ -264,7 +311,11 @@ def post_daily(now: datetime | None = None, force: bool = False) -> dict[str, An
     picks = todays_picks(now)
     if not picks:
         return {"skipped": "no picks for today's games"}
-    posts = build_thread(picks, now)
+    if config.X_STYLE == "list":
+        posts = build_thread(picks, now)
+    else:
+        picks = [min(picks, key=_strength)]
+        posts = [build_writeup(picks, now)["text"]]
     preview = {"day": day, "mode": mode, "posts": posts, "drafted_at": now.isoformat(timespec="seconds")}
     db.cache_set("x:last_draft", preview, 30 * 86400)
     if mode != "live":

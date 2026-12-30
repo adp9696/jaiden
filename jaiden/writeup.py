@@ -1,0 +1,395 @@
+"""The short paragraph that goes with the bet of the day on X.
+
+Every statement comes from `facts()`: the pick's own prices, the player's game log and recent results. Claude only
+arranges those facts into a paragraph; `problems()` then rejects any text with a number that isn't in the facts, and
+after two tries a ready-made paragraph built from the same facts is used, so a post is never missed or invented.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from statistics import fmean
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from jaiden import config
+from jaiden.analytics import odds_math as om
+from jaiden.data import cache, nfl, nhl, teams
+
+log = logging.getLogger("jaiden.writeup")
+ET = ZoneInfo("America/New_York")
+MIN_WORDS, MAX_WORDS = 40, 80
+NHL_AVG_SHOTS = 27.5          # shots a team allows in a typical game, to tell a busy opponent from a quiet one
+STAT_WORDS = {
+    "points": "points", "rebounds": "rebounds", "assists": "assists", "threes": "threes",
+    "shots_on_goal": "shots on goal", "saves": "saves", "receptions": "catches", "passing_yards": "passing yards",
+    "rushing_yards": "rushing yards", "receiving_yards": "receiving yards", "strikeouts": "strikeouts", "hits": "hits",
+    "total_bases": "total bases",
+}
+WORD_NUMBERS = {w: str(n) for n, w in enumerate(
+    "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
+    "nineteen twenty".split(), 2)}
+BANNED = re.compile(r"\b(locks?|locked in|guarantee[ds]?|can'?t (lose|miss)|sure thing|no[- ]brainer|risk[- ]free|"
+                    r"free money|easy money|injur\w+|revenge|parlay)\b|https?:|[#@]", re.I)
+
+
+# ------------------------------------------------------------------ facts
+def _num(x: float) -> str:
+    return f"{float(x):g}"
+
+
+def _price(p: float) -> str:
+    return f"{int(round(p)):+d}"
+
+
+def _day(s: Any) -> date | None:
+    from jaiden.tracker import _to_date
+    return _to_date(s if isinstance(s, str) else None)
+
+
+def _short(sport: str, code: str) -> str:
+    from jaiden.social import nickname
+    return nickname(teams.full_name(sport, code or ""))
+
+
+def _goal(point: float, over: bool) -> str:
+    """What the player has to do: Over 1.5 -> "2 or more", Under 2.5 -> "2 or fewer"."""
+    need = int(point // 1) + 1 if over else int(-(-point // 1)) - 1
+    if not over and need <= 0:
+        return "0"
+    return f"{need} or {'more' if over else 'fewer'}"
+
+
+def _opponent(pick: dict[str, Any], log_: dict[str, Any]) -> str | None:
+    pair = [pick["home"], pick["away"]]
+    team = teams.resolve(pick["sport"], log_.get("team"))
+    if not team and pick["sport"] == "nba":
+        from jaiden.data import nba
+        try:
+            team = teams.resolve("nba", nba._espn_find_player(pick["player"])["team"])
+        except Exception:
+            team = None
+    if team not in pair:      # never guess which side the player is on
+        return None
+    return pair[1] if team == pair[0] else pair[0]
+
+
+def _before(pick: dict[str, Any], games: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(all games before this one, this season's games before this one), oldest first."""
+    day = datetime.fromisoformat(pick["commence_time"]).astimezone(ET).date()
+    if pick["sport"] == "nfl":
+        from jaiden.tracker import _nfl_week
+        season, week = _nfl_week(pick) or (nfl.current_season(day), 99)
+        past = [g for g in games if (g["season"], g["week"]) < (season, week)]
+        return past, [g for g in past if g["season"] == season]
+    past = [g for g in games if (d := _day(g.get("date"))) and d < day]
+    first = date(day.year, 1, 1) if pick["sport"] == "mlb" else date(day.year if day.month >= 8 else day.year - 1, 8, 1)
+    return past, [g for g in past if _day(g["date"]) >= first]
+
+
+def _nhl_shots(team: str, day: date, allowed: bool, n: int = 10) -> float | None:
+    """Average shots on goal a team allowed (or took) over its last `n` games before `day`."""
+    code = {v: k for k, v in teams.NHL_ALIASES.items() if k in ("LAK", "NJD", "SJS", "TBL", "UTA")}.get(team, team)
+    end = nhl.current_season(day)
+    games = cache.get_json(f"{nhl.BASE}/club-schedule-season/{code}/{nhl.season_id(end)}", ttl=cache.TTL_GAMELOG)["games"]
+    done = [g for g in games if g.get("gameType") == 2 and g.get("gameState") in ("OFF", "FINAL")
+            and g["gameDate"] < day.isoformat()][-n:]
+
+    def shots(g: dict[str, Any]) -> float | None:
+        b = cache.get_json(f"{nhl.BASE}/gamecenter/{g['id']}/boxscore", ttl=cache.TTL_HISTORY)
+        home = b["homeTeam"]["abbrev"] == code
+        return b["homeTeam" if home != allowed else "awayTeam"].get("sog")
+
+    with ThreadPoolExecutor(4) as ex:
+        vals = [v for v in ex.map(shots, done) if v is not None]
+    return fmean(vals) if len(vals) >= 5 else None
+
+
+def _results(sport: str, day: date):
+    """This season's finished games before `day`."""
+    from jaiden.data import history
+    g = history.games(sport)
+    g = g[g["home_score"].notna() & (g["date"].dt.date < day)]
+    return g[g["season"] == g["season"].max()].sort_values("date") if len(g) else g
+
+
+def _team_games(g, team: str) -> list[tuple[float, float]]:
+    """[(points for, points against)] oldest first."""
+    t = g[(g["home"] == team) | (g["away"] == team)]
+    return [(r.home_score, r.away_score) if r.home == team else (r.away_score, r.home_score) for r in t.itertuples()]
+
+
+def _allowed_fact(pick: dict[str, Any], opp: str, log_: dict[str, Any], over: bool, day: date) -> str | None:
+    """What the opponent has been giving up lately, only when it points the same way as the bet."""
+    sport, stat, name = pick["sport"], pick["stat"], _short(pick["sport"], opp)
+    if sport == "nhl" and stat in ("shots_on_goal", "saves"):
+        avg = _nhl_shots(opp, day, allowed=stat == "shots_on_goal")
+        verb = "allowed" if stat == "shots_on_goal" else "taken"
+        if avg is not None and (avg > NHL_AVG_SHOTS) == over:
+            return f"The {name} have {verb} {avg:.1f} shots a game over their last 10 (about {avg:.0f})."
+    elif sport == "nfl" and log_.get("position") in ("QB", "RB", "WR", "TE"):
+        from jaiden.tracker import _nfl_week
+        sw = _nfl_week(pick)
+        if not sw:
+            return None
+        df = nfl.player_weekly(sw[0])
+        df = df[(df["week"] < sw[1]) & (df["position"] == log_["position"])]
+        by = df.groupby(["opponent_team", "week"])[nfl.PROP_STATS[stat]].sum()
+        recent = by.groupby("opponent_team").apply(lambda s: s.tail(5).mean())
+        who = {"QB": "quarterbacks", "RB": "running backs", "WR": "receivers", "TE": "tight ends"}[log_["position"]]
+        if opp in recent and (recent[opp] > recent.mean()) == over:
+            v = float(recent[opp])
+            return f"The {name} have allowed {v:.1f} {STAT_WORDS[stat]} a game to {who} over their last 5 (about {v:.0f})."
+    elif stat == "points" and sport in ("nba", "nhl"):
+        g = _results(sport, day)
+        mine = [a for _, a in _team_games(g, opp)][-10:]
+        if len(mine) == 10:
+            usual = (g["home_score"].mean() + g["away_score"].mean()) / 2
+            avg = fmean(mine)
+            if (avg > usual) == over:
+                unit = "points" if sport == "nba" else "goals"
+                return f"The {name} have allowed {avg:.1f} {unit} a game over their last 10 (about {avg:.0f})."
+    return None
+
+
+def _prop_facts(pick: dict[str, Any], out: dict[str, Any]) -> None:
+    from jaiden import tracker
+
+    log_ = tracker._player_log(pick["sport"], pick["player"], pick["stat"])
+    past, season = _before(pick, log_["games"])
+    if pick["sport"] == "nba":
+        past, season = ([g for g in x if g.get("minutes")] for x in (past, season))
+    over = str(pick["selection"]).lower().startswith("o")
+    line, stat = float(pick["point"]), STAT_WORDS.get(pick["stat"], pick["stat"].replace("_", " "))
+    hit = lambda g: g["value"] > line if over else g["value"] < line  # noqa: E731
+    last = out["subject"]
+    goal = _goal(line, over)
+
+    def add(kind: str, games: list[dict[str, Any]], tail: str) -> None:
+        h, n = sum(map(hit, games)), len(games)
+        if h / n > out["_break_even"]:
+            out["helps"].append((kind, f"{last} has had {goal} {stat} in {h} of {tail}."))
+            out["pairs"].add((h, n))
+            out["perfect"] |= h == n
+
+    day = datetime.fromisoformat(pick["commence_time"]).astimezone(ET).date()
+    opp = _opponent(pick, log_)
+    vs = [g for g in past if g.get("opp") == opp][-5:] if opp else []
+    if len(vs) >= 3:
+        add("versus", vs, f"the last {len(vs)} games against the {_short(pick['sport'], opp)}")
+    if opp:
+        try:
+            fact = _allowed_fact(pick, opp, log_, over, day)
+            if fact:
+                out["helps"].append(("opponent", fact))
+        except Exception as e:      # an extra: the post works without it
+            log.warning("no opponent fact for pick %s: %s", pick.get("id"), e)
+    if len(season) >= 5:
+        add("season", season, f"{len(season)} games this season")
+    if len(season) >= 10:
+        add("recent", season[-10:], "the last 10 games")
+        avg = fmean(g["value"] for g in season)
+        if (avg > line) == over:
+            out["helps"].append(("average", f"{last} is averaging {avg:.1f} {stat} a game this season."))
+        mins = [g["minutes"] for g in season[-10:] if g.get("minutes")]
+        if over and len(mins) == 10 and pick["sport"] in ("nba", "nhl") and pick["stat"] != "saves":
+            out["helps"].append(("minutes", f"{last} has played about {fmean(mins):.0f} minutes a night over the last 10 games."))
+    if len(season) >= 5 and (h := sum(map(hit, season[-5:]))) <= 1:
+        out["caution"] = (f"{last} has had {goal} {stat} in only {h} of the last 5 games." if h else
+                          f"{last} hasn't had {goal} {stat} in any of the last 5 games.")
+        out["pairs"].add((h, 5))
+
+
+def _game_facts(pick: dict[str, Any], out: dict[str, Any]) -> None:
+    sport = pick["sport"]
+    g = _results(sport, datetime.fromisoformat(pick["commence_time"]).astimezone(ET).date())
+    unit = {"nhl": "goals", "mlb": "runs"}.get(sport, "points")
+    n = 5 if sport == "nfl" else 10
+    if pick["market"] == "totals":
+        over = str(pick["selection"]).lower().startswith("o")
+        for t in (pick["away"], pick["home"]):
+            games = _team_games(g, t)[-n:]
+            hits = sum((a + b > pick["point"]) if over else (a + b < pick["point"]) for a, b in games)
+            if len(games) == n and hits / n > 0.5:
+                out["helps"].append(("form", f"{'More' if over else 'Fewer'} than {_num(pick['point'])} {unit} were scored in "
+                                             f"{hits} of the {_short(sport, t)}' last {n} games."))
+                out["pairs"].add((hits, n))
+        return
+    mine = pick["selection"]
+    other = pick["home"] if mine == pick["away"] else pick["away"]
+    for t, good in ((mine, True), (other, False)):
+        games = _team_games(g, t)[-n:]
+        wins = sum(a > b for a, b in games)
+        k = wins if good else n - wins
+        if len(games) == n and k > n / 2:
+            out["helps"].append(("form", f"The {_short(sport, t)} have {'won' if good else 'lost'} {k} of their last {n} games."))
+            out["pairs"].add((k, n))
+        if len(games) == n and good:
+            diff = fmean(a - b for a, b in games)
+            if diff > 0:
+                out["helps"].append(("margin", f"The {_short(sport, t)} have outscored opponents by {diff:.1f} {unit} a game "
+                                               f"over their last {n}."))
+
+
+def facts(pick: dict[str, Any]) -> dict[str, Any]:
+    """Everything the post may say about this pick. Whatever can't be fetched is left out, never guessed."""
+    from jaiden.social import BOOKS, last_name
+
+    sport, prop = pick["sport"], pick["kind"] == "prop"
+    if prop:
+        subject = last_name(pick["player"])
+    elif pick["market"] == "totals":
+        subject = f"{'over' if str(pick['selection']).lower().startswith('o') else 'under'} {_num(pick['point'])}"
+    else:
+        subject = f"the {_short(sport, pick['selection'])}"
+    out: dict[str, Any] = {
+        "subject": subject, "bet": bet_line(pick), "sport": sport, "book": BOOKS.get(pick["book"], pick["book"]),
+        "price": _price(pick["price"]), "fair": _price(pick["fair_odds"]) if pick.get("fair_odds") else None,
+        "helps": [], "caution": None, "pairs": set(), "perfect": False, "_break_even": om.implied_prob(pick["price"]),
+    }
+    try:
+        (_prop_facts if prop else _game_facts)(pick, out)
+    except Exception as e:
+        log.warning("could not gather stats for pick %s: %s", pick.get("id"), e)
+    return out
+
+
+def bet_line(pick: dict[str, Any]) -> str:
+    from jaiden.social import matchup
+
+    sport, sel = pick["sport"], str(pick["selection"])
+    game = matchup(pick)
+    if pick["kind"] == "prop":
+        stat = {"receptions": "receptions"}.get(pick["stat"]) or STAT_WORDS.get(pick["stat"], pick["stat"].replace("_", " "))
+        return f"{pick['player']} ({game}) {sel} {_num(pick['point'])} {stat}"
+    if pick["market"] == "h2h":
+        return f"{_short(sport, sel)} ({game}) to win"
+    if pick["market"] == "spreads":
+        return f"{_short(sport, sel)} ({game}) {float(pick['point']):+g}"
+    return f"{game} {sel} {_num(pick['point'])}"
+
+
+# ------------------------------------------------------------------ writing
+SYSTEM = f"""You write the paragraph under Jaiden's bet of the day on X. Jaiden is a sports-betting research product, \
+and readers are everyday fans.
+
+Tell one short story of why this is a good bet, with the player's or team's numbers and the price working together. \
+Sound like an excited, knowledgeable friend, not a report.
+
+Rules:
+- One paragraph, 45 to 70 words, plain everyday language. Say "we".
+- Use only the facts you are given, and don't add causes, news, health, motivation or opinions about form. Pick the two \
+or three most convincing; don't list them all.
+- Copy numbers exactly. You may round an average to the "about" figure. Write numbers as digits.
+- Say that the rest of the market has it around the market price, and that the sportsbook is still at its better price.
+- If there is a caution, mention it in a few honest words.
+- At most one exclamation mark. No emojis, hashtags, links, dashes as punctuation, or betting jargon such as EV or no-vig.
+- Never promise a win or call it a lock.
+
+Example of the style:
+We love this spot for Seider. He's put at least 2 shots on net in all 5 of his last games against the Rangers, and New \
+York has been giving up almost 30 shots a game lately. He's hit this in 24 of 39 games this season, and the rest of the \
+market has it around -127. Hard Rock is still sitting at -110, and we'll take that all day!
+
+Reply with the paragraph only."""
+
+
+def _prompt(f: dict[str, Any]) -> str:
+    lines = [f"Bet: {f['bet']}", f"Sportsbook and price: {f['book']} at {f['price']}"]
+    if f["fair"]:
+        lines.append(f"Market price: around {f['fair']}")
+    lines += ["Facts:"] + [f"- {t}" for _, t in f["helps"]]
+    if f["caution"]:
+        lines.append(f"Caution: {f['caution']}")
+    return "\n".join(lines)
+
+
+def _digits(text: str) -> str:
+    text = text.replace("\u2212", "-").replace("\u2019", "'")
+    return re.sub(r"\b(" + "|".join(WORD_NUMBERS) + r")\b", lambda m: WORD_NUMBERS[m[0].lower()], text, flags=re.I)
+
+
+def problems(text: str, f: dict[str, Any]) -> list[str]:
+    """Why this paragraph can't be posted (empty when it can)."""
+    out = []
+    t = _digits(text)
+    words = len(text.split())
+    if not MIN_WORDS <= words <= MAX_WORDS:
+        out.append(f"it has {words} words; write 45 to 70")
+    if text.count("!") > 1:
+        out.append("more than one exclamation mark")
+    if m := BANNED.search(t):
+        out.append(f"don't use {m[0]!r}")
+    prices = {f["price"], f["fair"]}
+    known = " ".join([f["bet"], *(x for _, x in f["helps"]), f["caution"] or ""])
+    numbers = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", known)} | {float(p[1:]) for p in prices if p}
+    for x in re.findall(r"\d+(?:\.\d+)?", t):
+        if float(x) not in numbers:
+            out.append(f"{x} is not in the facts")
+    for x in re.findall(r"(?<![\w.])[+-]\d{3,}", t):
+        if x not in prices:
+            out.append(f"{x} is not one of the prices")
+    for p in prices - {None}:
+        if p not in t:
+            out.append(f"the price {p} is missing")
+    for h, n in re.findall(r"\b(\d+) (?:out )?of (?:(?:his|their|the|her|its|last|past) )*(\d+)\b", t):
+        if (int(h), int(n)) not in f["pairs"]:
+            out.append(f"\"{h} of {n}\" is not in the facts")
+    if not f["perfect"] and re.search(r"\b(every (single )?(game|time|one|meeting|matchup)|all (of )?(\w+ )?\d+|never|always)\b", t, re.I):
+        out.append("don't say every or all: no record in the facts is perfect")
+    if f["caution"] and not re.search(r"last (5|few)|quiet|cold|slow|missed|hasn't|only", t, re.I):
+        out.append("the caution is missing")
+    return list(dict.fromkeys(out))
+
+
+def _ask(messages: list[dict[str, Any]]) -> str:
+    import anthropic
+
+    client = anthropic.Anthropic(timeout=90, max_retries=2)
+    r = client.messages.create(model=config.MODELS["opus"], max_tokens=4000, system=SYSTEM, messages=messages)
+    return " ".join("".join(b.text for b in r.content if b.type == "text").split())
+
+
+def template(f: dict[str, Any]) -> str:
+    """The same story without Claude."""
+    order = ["versus", "season", "opponent", "form", "average", "margin", "minutes", "recent"]
+    picked = [t for _, t in sorted(f["helps"], key=lambda x: order.index(x[0]))][:3]
+    if f["caution"]:
+        picked = picked[:2] + [f["caution"]]
+    lines, named = [], False
+    for t in picked:
+        t = re.sub(r"\d+\.\d (.*) \((about \d+)\)\.$", r"\2 \1.", t)
+        if named and t.startswith(f["subject"] + " "):     # name the player once, then "he"
+            t = re.sub(r"^.*? (has|is) ", "He's ", t[len(f["subject"]) - 1:])
+        elif t.startswith(f["subject"] + " "):
+            named = True
+        lines.append(t)
+    text = " ".join([f"We like the price on {f['subject']} today.", *lines])
+    if f["fair"]:
+        text += f" The rest of the market has this around {f['fair']}, but {f['book']} is still sitting at {f['price']}."
+    return text + " We'll take that number all day!"
+
+
+def write(pick: dict[str, Any]) -> dict[str, Any]:
+    """{text, by: "claude" or "template", facts, rejected}"""
+    f = facts(pick)
+    rejected: list[str] = []
+    if f["helps"] and f["fair"]:
+        messages: list[dict[str, Any]] = [{"role": "user", "content": _prompt(f)}]
+        for _ in range(2):
+            try:
+                text = _ask(messages)
+            except Exception as e:
+                rejected.append(f"Claude could not be reached: {type(e).__name__}")
+                log.warning("write-up call failed: %s", str(e)[:200])
+                break
+            bad = problems(text, f)
+            if not bad:
+                return {"text": text, "by": "claude", "facts": [t for _, t in f["helps"]], "rejected": rejected}
+            rejected.append(f"{'; '.join(bad)} | {text}"[:600])
+            log.info("write-up rejected: %s", "; ".join(bad))
+            messages = [{"role": "user", "content": _prompt(f) + "\n\nA first draft was rejected because: "
+                         + "; ".join(bad) + ". Avoid that."}]
+    return {"text": template(f), "by": "template", "facts": [t for _, t in f["helps"]], "rejected": rejected}

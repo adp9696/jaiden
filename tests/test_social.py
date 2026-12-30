@@ -6,6 +6,11 @@ import pytest
 from jaiden import config, social
 from jaiden.store import db
 
+@pytest.fixture(autouse=True)
+def list_style(monkeypatch):
+    monkeypatch.setattr(config, "X_STYLE", "list")      # the write-up style is covered in test_writeup.py
+
+
 NOW = datetime(2026, 12, 12, 17, 30, tzinfo=timezone.utc)   # 12:30 pm ET
 
 
