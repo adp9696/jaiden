@@ -583,7 +583,7 @@ def models_page(user: dict[str, Any] = Depends(model_user)) -> dict[str, Any]:
     leagues = []
     for s in ("nfl", "nba", "mlb", "nhl"):
         cov = engine.coverage(s)
-        leagues.append({"sport": s, "open": cov["open"], "seasons": cov["seasons"],
+        leagues.append({"sport": s, "open": cov["open"], "thin": cov["thin"], "seasons": cov["seasons"],
                         "market": "moneyline" if s in config.ML_SPORTS else "spread",
                         "factors": [{"key": f.key, "label": f.label, "about": f.about} for f in ratings.FACTORS[s]]})
     return {"leagues": leagues, "models": [_show_model(m) for m in db.list_models(user["id"])],

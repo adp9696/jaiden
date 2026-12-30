@@ -78,6 +78,7 @@
         <div><span>Return per bet</span><b>${signed(r.roi)}%</b></div>
       </div>
       <p class="mb-verdict ${r.verdict.key}">${esc(r.verdict.text)}</p>
+      ${league().thin ? `<p class="mb-verdict">${NAMES[sport]} has only about ${league().seasons.toFixed(1)} seasons of past prices, so this is a thinner test than other leagues get.</p>` : ""}
       <div class="mb-chart"><svg id="mbChart" viewBox="0 0 520 190" role="img" aria-label="Units won or lost over past seasons, ending at ${signed(r.units)}"></svg><div class="mb-tip" id="mbTip"></div></div>
       <details><summary>By season</summary><div class="table-wrap"><table class="mb-table"><thead><tr><th>Season</th><th>Record</th><th>Units</th></tr></thead><tbody>
         ${r.seasons.map((s) => `<tr><td>${seasonName(s.season)}</td><td>${s.wins}-${s.losses}${s.pushes ? `-${s.pushes}` : ""}</td><td class="${s.units > 0 ? "good" : s.units < 0 ? "bad" : ""}">${signed(s.units)}</td></tr>`).join("")}

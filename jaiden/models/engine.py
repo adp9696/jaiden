@@ -22,6 +22,7 @@ MIN_LEARN = 200              # finished games needed before a season can be test
 SPREAD_PRICE = -110          # assumed for past spreads: their prices weren't stored
 FULL_SEASON = {"nfl": 285, "nba": 1300, "mlb": 2430, "nhl": 1390}
 MIN_SEASONS = 2.0            # seasons' worth of priced games before a league opens
+OPEN_EARLY = {"nhl": 0.8}    # opened with less (ESPN has no usable NHL prices before Dec 2025); the page says so
 FEW_BETS = 100
 
 
@@ -126,13 +127,13 @@ def coverage(sport: str) -> dict[str, Any]:
     """How much priced, rated history a league has, and whether that is enough to open its builder."""
     data = ratings.load(sport)
     if data is None:
-        return {"open": False, "seasons": 0.0, "games": 0}
+        return {"open": False, "thin": True, "seasons": 0.0, "games": 0}
     line = np.isfinite(data["home_ml"]) if sport in config.ML_SPORTS else np.isfinite(data["spread"])
     ok = line & np.isfinite(data["margin"]) & (data["covered"] | (sport == "nfl"))
     ok &= data["season"] > data["season"].min()
     n = round(int(ok.sum()) / FULL_SEASON[sport], 1)
     by = {int(s): int((ok & (data["season"] == s)).sum()) for s in np.unique(data["season"])}
-    return {"open": n >= MIN_SEASONS, "seasons": n, "games": int(ok.sum()), "by_season": by}
+    return {"open": n >= min(MIN_SEASONS, OPEN_EARLY.get(sport, MIN_SEASONS)), "thin": n < MIN_SEASONS, "seasons": n, "games": int(ok.sum()), "by_season": by}
 
 
 def _day(n: int) -> str:

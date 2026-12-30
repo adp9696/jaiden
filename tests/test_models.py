@@ -255,5 +255,18 @@ def test_limits_ownership_and_admin_only(built, monkeypatch):
         web.app.dependency_overrides.clear()
 
 
+def test_nhl_opens_early_and_says_its_test_is_thin(monkeypatch):
+    def games(n):
+        d = fake("nhl", margin=[1] * n, home_ml=[-120] * n)
+        return {**d, "season": np.where(np.arange(n) == 0, 2025, 2026)}
+    monkeypatch.setattr(ratings, "load", lambda s: games(1600))
+    assert engine.coverage("nhl")["open"] and engine.coverage("nhl")["thin"]
+    assert not engine.coverage("mlb")["open"]                      # other leagues still need two seasons
+    monkeypatch.setattr(ratings, "load", lambda s: games(500))
+    assert not engine.coverage("nhl")["open"]
+    monkeypatch.setattr(ratings, "load", lambda s: games(3000))
+    assert not engine.coverage("nhl")["thin"]
+
+
 def test_history_not_ready(api):
     assert api.post("/api/models/test", json={"sport": "nba", "weights": {"shooting": 5}}).status_code == 503
