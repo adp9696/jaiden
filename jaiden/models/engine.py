@@ -155,14 +155,14 @@ def _tally(units: np.ndarray) -> dict[str, Any]:
 def verdict(units: np.ndarray) -> dict[str, str]:
     """One plain sentence on what the past result means."""
     if len(units) < FEW_BETS:
-        return {"key": "few", "text": f"Too few bets to tell. {len(units)} past bets is mostly luck."}
+        return {"key": "few", "text": f"Only {len(units)} bet{'s' if len(units) != 1 else ''}. That is too few to tell."}
     se = float(units.std(ddof=1)) / len(units) ** 0.5
     t = float(units.mean()) / se if se else 0.0
     if t >= 2:
-        return {"key": "strong", "text": "Beat the past by more than luck usually explains. Live bets are the real test."}
+        return {"key": "strong", "text": "It made money, and more than luck usually explains. New games are the real test."}
     if units.sum() > 0:
-        return {"key": "luck", "text": "Up in the past, but by an amount luck could explain."}
-    return {"key": "lost", "text": "Lost in the past. Most models do, because sportsbooks set good lines."}
+        return {"key": "luck", "text": "It made money, but that could just be luck."}
+    return {"key": "lost", "text": "It lost money. Most models do, because sportsbooks are hard to beat."}
 
 
 def backtest(sport: str, weights: dict[str, Any], recent: int = 6) -> dict[str, Any]:

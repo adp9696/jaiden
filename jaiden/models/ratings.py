@@ -24,35 +24,35 @@ log = logging.getLogger("jaiden.models")
 class Factor:
     key: str
     label: str
-    about: str                       # shown when someone taps the slider's name
+    about: str                       # one short, plain question, always shown under the name
 
 
-FORM = Factor("form", "Recent form", "How well each team has played over its last handful of games, win or lose.")
-REST = Factor("rest", "Rest", "Which team has had more days off since its last game.")
+FORM = Factor("form", "Recent games", "Who has played better lately?")
+REST = Factor("rest", "Rest", "Who has had more days off?")
 FACTORS: dict[str, list[Factor]] = {
     "nfl": [
-        Factor("passing", "Passing", "How well each team throws the ball, against how well its opponent defends the pass."),
-        Factor("running", "Running", "How well each team runs the ball, against how well its opponent stops the run."),
-        Factor("defense", "Defense", "How little each defense gives up per play."),
-        Factor("turnovers", "Turnovers", "Which team protects the ball and takes it away from opponents."),
+        Factor("passing", "Passing", "Who throws better, and stops throws better?"),
+        Factor("running", "Running", "Who runs better, and stops runs better?"),
+        Factor("defense", "Defense", "Who is better at stopping the other team?"),
+        Factor("turnovers", "Turnovers", "Who loses the ball less, and takes it more?"),
         FORM, REST],
     "nba": [
-        Factor("shooting", "Shooting", "Points scored per shot taken, against how well the opponent defends shots."),
-        Factor("threes", "Three-pointers", "Threes made per game, against how many the opponent allows."),
-        Factor("rebounding", "Rebounding", "Which team grabs a bigger share of the rebounds."),
-        Factor("defense", "Defense", "How few points each team allows per possession."),
+        Factor("shooting", "Shooting", "Who shoots better, and stops shots better?"),
+        Factor("threes", "3-pointers", "Who makes more 3s, and gives up fewer?"),
+        Factor("rebounding", "Rebounds", "Who gets the ball more after a missed shot?"),
+        Factor("defense", "Defense", "Who gives up fewer points?"),
         FORM, REST],
     "mlb": [
-        Factor("pitcher", "Starting pitcher", "How few runs the other team scores in games each pitcher starts."),
-        Factor("hitting", "Hitting", "Hits per game, against how many the opponent gives up."),
-        Factor("scoring", "Scoring", "Runs scored per game."),
-        Factor("defense", "Pitching and defense", "How few runs each team allows per game."),
+        Factor("pitcher", "Starting pitcher", "Whose starting pitcher gives up fewer runs?"),
+        Factor("hitting", "Hitting", "Who gets more hits, and gives up fewer?"),
+        Factor("scoring", "Scoring", "Who scores more runs?"),
+        Factor("defense", "Defense", "Whose team gives up fewer runs?"),
         FORM],
     "nhl": [
-        Factor("scoring", "Scoring", "Goals scored per game."),
-        Factor("shots", "Shots", "How many shots each team puts on net."),
-        Factor("goalie", "Goaltending", "The share of shots each team's goalies stop."),
-        Factor("defense", "Defense", "How few shots each team allows."),
+        Factor("scoring", "Scoring", "Who scores more goals?"),
+        Factor("shots", "Shots", "Who takes more shots?"),
+        Factor("goalie", "Goalie", "Whose goalies stop more of the shots?"),
+        Factor("defense", "Defense", "Who gives up fewer shots?"),
         FORM, REST],
 }
 # Seasons rated, counting the current one. The first is only used to learn from, never to show results.

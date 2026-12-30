@@ -317,5 +317,12 @@ def test_after_a_deploy_only_missing_leagues_are_built(built, monkeypatch):
     assert done == ["nba", "mlb"]
 
 
+def test_every_slider_is_explained_in_one_short_line():
+    for factors in ratings.FACTORS.values():
+        assert 5 <= len(factors) <= 6
+        for f in factors:
+            assert f.about.endswith("?") and len(f.about) <= 45 and len(f.label) <= 16, f
+
+
 def test_history_not_ready(api):
     assert api.post("/api/models/test", json={"sport": "nba", "weights": {"shooting": 5}}).status_code == 503
