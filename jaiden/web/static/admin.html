@@ -41,7 +41,23 @@
   const c = d.odds_credits || {};
   if (d.agents && d.agents.stale) {
     const w = document.getElementById("agentsWarn");
-    w.innerHTML = `<b>Agents out of date.</b> <span class="s">${esc(d.agents.reason)}</span>`;
+    const ready = Object.keys(d.agents.agents || {}).length > 0;   // false when the IDs themselves are missing or broken
+    w.innerHTML = ready
+      ? `<b>Jaiden has an update ready.</b><p class="s" id="upMsg" role="status" style="margin:4px 0 12px">New chats will use it. Chats already started keep the old style.</p><button type="button" class="btn solid sm" id="upBtn">Update Jaiden</button>`
+      : `<b>Jaiden needs attention.</b> <span class="s">${esc(d.agents.reason)}</span>`;
+    if (ready) document.getElementById("upBtn").addEventListener("click", async (e) => {
+      const btn = e.target, msg = document.getElementById("upMsg");
+      btn.disabled = true; btn.textContent = "Updating…";
+      try {
+        const u = await fetch("/api/admin/agents/update", { method: "POST" });
+        const x = await u.json().catch(() => ({}));
+        if (!u.ok) throw new Error(x.detail || "The update didn't work. Try again in a minute.");
+        if (x.stale) throw new Error("The update didn't finish. Try again.");
+        w.style.borderColor = "var(--accent)"; w.style.background = "var(--accent-soft)";
+        w.querySelector("b").textContent = "Updated.";
+        msg.textContent = "Start a new chat to see it."; btn.remove();
+      } catch (err) { msg.textContent = err.message; btn.disabled = false; btn.textContent = "Try again"; }
+    });
     w.hidden = false;
     w.style.display = "block";
   }

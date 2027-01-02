@@ -183,6 +183,11 @@ CREATE TABLE IF NOT EXISTS memory_stores (
     user_id TEXT PRIMARY KEY,
     store_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     root_id INTEGER,
@@ -825,6 +830,18 @@ def stripe_event_seen(event_id: str, event_type: str) -> bool:
         cur = c.execute("INSERT OR IGNORE INTO stripe_events(id, type, received_at) VALUES(?,?,?)",
                         (event_id, event_type, now_iso()))
         return cur.rowcount == 0
+
+
+# ---------------------------------------------------------------- server settings
+def get_setting(key: str) -> Any | None:
+    with connect() as c:
+        row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def set_setting(key: str, value: Any) -> None:
+    with connect() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES(?,?,?)", (key, json.dumps(value), now_iso()))
 
 
 # ---------------------------------------------------------------- per-user memory stores

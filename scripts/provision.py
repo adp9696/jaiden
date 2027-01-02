@@ -4,7 +4,8 @@
     python scripts/provision.py --print    # show the agent definition without calling the API
 
 IDs are stored in .jaiden_ids.json and reused on later runs; re-run after changing the
-system prompt or tools to publish new agent versions.
+system prompt or tools to publish new agent versions. On a hosted server, the Update Jaiden button
+on the admin page does the same for agents that already exist.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jaiden import config  # noqa: E402
 from jaiden.agent.definition import definitions as agent_definitions, environment_config, fingerprint  # noqa: E402
+from jaiden.agent.publish import publish  # noqa: E402
 
 
 def load_ids() -> dict:
@@ -43,29 +45,7 @@ def main() -> None:
     client = anthropic.Anthropic()
     ids = load_ids()
 
-    # Environment
-    env_cfg = environment_config()
-    if ids.get("environment_id"):
-        client.beta.environments.update(ids["environment_id"], config=env_cfg)
-        print(f"environment updated: {ids['environment_id']}")
-    else:
-        env = client.beta.environments.create(name="jaiden-env", config=env_cfg)
-        ids["environment_id"] = env.id
-        print(f"environment created: {env.id}")
-
-    # One agent per model: Sonnet for Free and Pro, Opus for Sharp (and local mode by default).
-    agents = ids.setdefault("agents", {})
-    if ids.get("agent_id") and "opus" not in agents:  # upgrade an older single-agent IDs file
-        agents["opus"] = {"id": ids["agent_id"], "version": ids.get("agent_version")}
-    for key, definition in definitions.items():
-        old = agents.get(key, {})
-        if old.get("id"):
-            agent = client.beta.agents.update(old["id"], **definition)
-            print(f"{key} agent updated: {agent.id} (version {old.get('version')} -> {agent.version})")
-        else:
-            agent = client.beta.agents.create(**definition)
-            print(f"{key} agent created: {agent.id} (version {agent.version})")
-        agents[key] = {"id": agent.id, "version": agent.version, "fingerprint": fingerprint(definition)}
+    publish(client, ids, create=True, on_agent=save_ids, say=print)
     ids.pop("agent_id", None)
     ids.pop("agent_version", None)
     save_ids(ids)

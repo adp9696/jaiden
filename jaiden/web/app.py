@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from jaiden import auth, billing, config, plans, scheduler, social, tracker
 from jaiden import tools as tool_pkg
-from jaiden.agent import runner
+from jaiden.agent import publish, runner
 from jaiden.analytics import odds_math as om
 from jaiden.data import odds_api
 from jaiden.models import engine, ratings
@@ -723,6 +723,15 @@ def admin_track_run(task: str = "generate", _: dict[str, Any] = Depends(admin_us
     threading.Thread(target=lambda: fn(), daemon=True).start()
     _track_cache["at"] = 0.0
     return {"started": task}
+
+
+@app.post("/api/admin/agents/update")
+def admin_agents_update(_: dict[str, Any] = Depends(admin_user)) -> dict[str, Any]:
+    """Publish the current instructions and tools to the live agents. New chats use them right away."""
+    try:
+        return publish.update_from_server()
+    except publish.PublishError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.get("/api/admin/x")

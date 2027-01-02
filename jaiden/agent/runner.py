@@ -53,10 +53,22 @@ def _ids() -> dict[str, Any]:
     else:
         raise NotProvisioned("Jaiden isn't provisioned yet: run `python scripts/provision.py` first.")
     try:
-        return json.loads(text)
+        return _with_updates(json.loads(text))
     except ValueError:  # the value itself stays out of the message
         raise NotProvisioned(f"Jaiden's setup is broken: {where} is not valid JSON. Replace the whole value with the "
                              "one line `scripts/provision.py` prints, with nothing before or after it.") from None
+
+
+def _with_updates(ids: dict[str, Any]) -> dict[str, Any]:
+    """Use the versions the admin page's Update button saved, where they are newer versions of the same agents."""
+    saved = db.get_setting("agents") or {}
+    agents = ids.get("agents") or ({"opus": {"id": ids["agent_id"], "version": ids.get("agent_version")}}
+                                   if ids.get("agent_id") and saved else {})
+    for key, new in saved.items():
+        cur = agents.get(key) or {}
+        if cur.get("id") == new["id"] and new["version"] > (cur.get("version") or 0):
+            agents[key] = new
+    return {**ids, "agents": agents} if agents else ids
 
 
 def _agent_ref(ids: dict[str, Any], agent_key: str | None) -> tuple[str, dict[str, Any]]:
@@ -88,8 +100,8 @@ def agent_status() -> dict[str, Any]:
         out[key] = {"version": stored[key].get("version"), "current": have == want}
     stale = not out or not all(a["current"] for a in out.values())
     return {"stale": stale, "agents": out,
-            "reason": "The agent prompt or tools changed since the agents were provisioned: run "
-                      "`py scripts/provision.py` and paste the new JAIDEN_IDS_JSON into Render." if stale else None}
+            "reason": "Jaiden's instructions or tools changed and the live agents still use the old ones. Press Update "
+                      "Jaiden on the admin page (or run `scripts/provision.py`)." if stale else None}
 
 
 def _client():

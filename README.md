@@ -106,6 +106,7 @@ It needs a **paid Odds API plan** (it uses roughly 100-250 credits a day; `JAIDE
    python scripts/provision.py
    ```
    Copy the one-line JSON it prints at the end. That is `JAIDEN_IDS_JSON`.
+   After later prompt or tool changes, press **Update Jaiden** on the admin page instead. The new versions are kept in the server's database.
 2. **Create a Render account** at render.com and connect your GitHub account.
 3. **Create the service.** In Render: **New +** > **Blueprint** > pick the `jaiden` repo. `render.yaml` sets up a Starter web service with a 1 GB disk at `/var/data` for the database. Render then asks for the variables below; you can leave the Stripe ones blank for now.
 4. **Set the environment variables** (Render > your service > Environment):
