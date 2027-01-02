@@ -95,7 +95,7 @@ def admin_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
 
 
 def _can_model(user: dict[str, Any]) -> bool:
-    return config.MODELS_OPEN or bool(user.get("is_admin"))
+    return config.MODELS_ENABLED and (config.MODELS_OPEN or bool(user.get("is_admin")))
 
 
 def model_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
@@ -229,7 +229,7 @@ for _route, _file in PUBLIC_PAGES.items():
 # ------------------------------------------------------------------ accounts
 def _me(user: dict[str, Any]) -> dict[str, Any]:
     if not config.SAAS:
-        return {"mode": "local", "user": None, "usage": None, "plans": [], "billing": False, "models": True}
+        return {"mode": "local", "user": None, "usage": None, "plans": [], "billing": False, "models": config.MODELS_ENABLED}
     return {"mode": "saas", "user": auth.public_user(user), "usage": plans.usage(user), "plans": plans.public_plans(),
             "billing": bool(config.STRIPE_SECRET_KEY) and not config.BETA, "beta": config.BETA,
             "models": _can_model(user)}

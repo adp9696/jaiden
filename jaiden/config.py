@@ -85,8 +85,10 @@ VOTER_HOLD_RANGE = (-2.0, 10.0)      # percent margin; outside it a quote is sta
 EXCHANGES = frozenset({"novig", "kalshi", "prophetx"})
 
 # --- model builder (jaiden/models/) ------------------------------------------------------------------
-# Until it is finished only admins see the Models page. Set JAIDEN_MODELS=on to open it to everyone.
-MODELS_OPEN = os.getenv("JAIDEN_MODELS", "admin").strip().lower() == "on"
+# The Models page is switched off. JAIDEN_MODELS=admin shows it to admins, JAIDEN_MODELS=on to everyone.
+_MODELS = os.getenv("JAIDEN_MODELS", "off").strip().lower()
+MODELS_ENABLED = _MODELS in ("admin", "on")      # off: no page, no API and no nightly ratings build
+MODELS_OPEN = _MODELS == "on"
 
 # --- public track record ---------------------------------------------------------------------------
 # A daily, automatic, hash-chained ledger of Jaiden's own picks (game lines and player props), graded from final

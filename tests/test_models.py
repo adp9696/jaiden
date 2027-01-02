@@ -50,6 +50,11 @@ def built(monkeypatch):
 W = {"passing": 10, "running": 0, "defense": 0, "turnovers": 0, "form": 0, "rest": 0}
 
 
+@pytest.fixture(autouse=True)
+def _models_on(monkeypatch):
+    monkeypatch.setattr(config, "MODELS_ENABLED", True)            # off by default
+
+
 # ------------------------------------------------------------------ no peeking
 def test_a_rating_never_uses_its_own_or_later_games():
     g, box = league(seasons=2)
@@ -219,6 +224,29 @@ def test_one_bad_league_does_not_stop_the_others(monkeypatch):
     monkeypatch.setattr(ratings, "refresh", refresh)
     out = scheduler.build_ratings(("nfl", "nba"))
     assert "down" in out["nfl"]["error"] and out["nba"] == {"games": 1}
+
+
+# ------------------------------------------------------------------ switched off
+def test_switched_off_models_disappear_for_everyone(built, monkeypatch):
+    monkeypatch.setattr(config, "MODELS_ENABLED", False)
+    c = TestClient(web.app)                                        # the local user is an admin
+    assert c.get("/api/models").status_code == 404 and not c.get("/api/me").json().get("models")
+    monkeypatch.setattr(config, "SAAS", True)
+    monkeypatch.setattr(config, "SNAPSHOTS_ENABLED", False)
+    for on in (False, True):
+        monkeypatch.setattr(config, "MODELS_ENABLED", on)
+        sched = scheduler.start()
+        try:
+            assert any(j.id.startswith("ratings") for j in sched.get_jobs()) is on
+        finally:
+            sched.shutdown(wait=False)
+
+
+def test_the_app_is_just_chat_and_profile():
+    page = TestClient(web.app).get("/").text
+    assert 'data-view="chat"' in page and 'data-view="profile"' in page
+    assert 'data-view="bets"' not in page and "My Bets" not in page
+    assert 'id="modelsTab" hidden' in page
 
 
 # ------------------------------------------------------------------ saving

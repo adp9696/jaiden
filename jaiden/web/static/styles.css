@@ -344,32 +344,8 @@ button.secondary:hover { color: var(--text); }
 .tile.hero .v { font-size: 34px; }
 .tile .s { font-size: 12.5px; color: var(--text-2); margin-top: 3px; }
 .pos { color: var(--good); } .neg { color: var(--bad); }
-.chart-box { height: 240px; position: relative; }
-.log-bet summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 650; list-style: none; }
-.log-bet summary::-webkit-details-marker { display: none; }
-.log-bet summary svg { color: var(--accent-text); transition: transform .2s; }
-.log-bet[open] summary svg { transform: rotate(45deg); }
-.log-bet[open] summary { margin-bottom: 16px; }
-.log-bet[open] .bet-form { animation: rise .25s var(--ease); }
-.bet-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; align-items: end; }
-.bet-form label.wide { grid-column: span 2; }
-.bet-form [hidden] { display: none; }
-.bet-form .hint { grid-column: 1 / -1; margin: 0; color: var(--text-3); font-size: 13px; }
-.insights { margin-bottom: 16px; }
-.ins-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
-.ins-grid h3 { margin: 0 0 6px; font-size: 14px; }
-.ins-grid ul { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 4px; }
-@media (max-width: 560px) { .bet-form label.wide { grid-column: auto; } }
 .table-card { padding: 0; overflow: hidden; }
 .table-wrap { overflow-x: auto; }
-table.bets { width: 100%; border-collapse: collapse; font-size: 14px; }
-table.bets th, table.bets td { padding: 11px 14px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
-table.bets tr:last-child td { border-bottom: 0; }
-table.bets th { color: var(--text-3); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; background: var(--surface-2); }
-table.bets tbody tr { transition: background .12s; }
-table.bets tbody tr:hover { background: var(--surface-2); }
-table.bets .mk { color: var(--text-3); font-size: 12.5px; margin-left: 4px; }
-table.bets select { padding: 4px 8px; font-size: 13px; }
 .res { display: inline-block; font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 999px; text-transform: capitalize; }
 .res.win { background: var(--good-soft); color: var(--good); }
 .res.loss { background: var(--bad-soft); color: var(--bad); }

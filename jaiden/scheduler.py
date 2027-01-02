@@ -258,8 +258,9 @@ def start():
     for hour in (2, 3, 5):
         sched.add_job(backfill_lines, "cron", hour=hour, minute=11, id=f"lines_{hour}", replace_existing=True)
     sched.add_job(warm_history, "cron", hour=6, minute=7, id="warm_history", replace_existing=True)
-    sched.add_job(build_ratings, "cron", hour=6, minute=38, id="ratings", replace_existing=True)
-    if config.SAAS:
+    if config.MODELS_ENABLED:
+        sched.add_job(build_ratings, "cron", hour=6, minute=38, id="ratings", replace_existing=True)
+    if config.MODELS_ENABLED and config.SAAS:
         # the NFL is one quick download; the others wait until the history warm-up is over, to keep memory low
         for minutes, sports in ((3, ("nfl",)), (12, ("nba", "mlb", "nhl"))):
             sched.add_job(_build_missing_ratings, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=minutes),

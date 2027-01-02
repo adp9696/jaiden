@@ -59,7 +59,7 @@ uvicorn jaiden.web.app:app --port 8000
 ### Pages
 
 - **Chat**: ask anything, including any situational trend ("how do NFL road dogs off a bye do ATS?") or a scan of the upcoming slate. The start screen shows today's games (from ESPN, no Odds API credits); click one to have Jaiden break it down. While Jaiden works, each tool call appears in a numbered research trail, and EV / CLV / p-values in answers are highlighted.
-- **My Bets**: log and settle bets; see profit, ROI, CLV, exposure and a profit-over-time chart.
+- **Models** (off by default): a slider-based model builder. Set `JAIDEN_MODELS=admin` to show it to admins, or `on` for everyone.
 - **Profile**: books, bankroll, unit size, Kelly fraction, focus and notes.
 
 ## Notes and limits

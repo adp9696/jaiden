@@ -1,4 +1,4 @@
-/* Jaiden frontend: chat over SSE, tonight's slate, bet tracker, profile. */
+/* Jaiden frontend: chat over SSE, tonight's slate, profile. */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -33,21 +33,6 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
-function countUp(root) {
-  $$("[data-count]", root).forEach((el) => {
-    const end = Number(el.dataset.count), dec = Number(el.dataset.dec || 0);
-    const pre = el.dataset.pre || "", suf = el.dataset.suf || "";
-    const fmt = (v) => `${v < 0 ? "-" : el.dataset.sign && v > 0 ? "+" : ""}${pre}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}${suf}`;
-    if (reducedMotion() || !isFinite(end)) { el.textContent = fmt(end); return; }
-    const t0 = performance.now(), dur = 700;
-    const step = (t) => {
-      const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
-      el.textContent = fmt(end * e);
-      if (p < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
-}
 
 /* ---------------- theme ---------------- */
 function currentTheme() {
@@ -57,7 +42,6 @@ $("#themeToggle").addEventListener("click", () => {
   const next = currentTheme() === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem("jaiden-theme", next); } catch { /* storage unavailable */ }
-  if ($("#view-bets").classList.contains("active")) loadBets();
 });
 
 /* ---------------- navigation ---------------- */
@@ -65,7 +49,6 @@ function show(view) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   $("#sidebar").classList.remove("open");
-  if (view === "bets") loadBets();
   if (view === "models") loadModels().catch((e) => toast(e.message));
   if (view === "profile") loadProfileForm();
 }
@@ -387,151 +370,6 @@ async function send(text) {
     loadMe();
   }
 }
-
-/* ---------------- bets ---------------- */
-const tile = (k, v, s = "", hero = false) => `<div class="tile${hero ? " hero" : ""}"><div class="k">${esc(k)}</div><div class="v">${v ?? "-"}</div>${s ? `<div class="s">${esc(s)}</div>` : ""}</div>`;
-const num = (v, { dec = 0, pre = "", suf = "", sign = false, color = false } = {}) => v == null ? "-"
-  : `<span class="${color ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : ""}" data-count="${v}" data-dec="${dec}" data-pre="${pre}" data-suf="${suf}"${sign ? ' data-sign="1"' : ""}>${v}</span>`;
-let plChart;
-
-async function loadBets() {
-  const [bets, perf] = await Promise.all([api("/api/bets"), api("/api/performance")]);
-  const o = perf.overall || {};
-  $("#perfTiles").innerHTML =
-    tile("Profit", num(o.profit, { dec: 2, pre: "$", sign: true, color: true }), `${o.bets || 0} settled bets`, true) +
-    tile("ROI", num(o.roi_pct, { dec: 1, suf: "%", sign: true, color: true }), "return on amount staked", true) +
-    tile("Avg CLV", num(o.avg_clv_pct, { dec: 2, suf: "%", sign: true, color: true }), o.clv_sample ? `${o.clv_sample} bets with a closing line` : "needs closing lines", true) +
-    tile("Record", esc(o.record || "0-0")) +
-    tile("Beat the close", num(o.beat_close_pct, { dec: 0, suf: "%" })) +
-    tile("Open exposure", num(perf.open_exposure ?? 0, { dec: 0, pre: "$" }));
-  $$("#perfTiles .tile").forEach((t, i) => (t.style.animationDelay = `${i * 40}ms`));
-  countUp($("#perfTiles"));
-  drawPL(bets);
-  drawInsights(perf.insights);
-
-  $("#betsTable").innerHTML = `<thead><tr><th>Placed</th><th>Game</th><th>Bet</th><th>Odds</th><th>Stake</th><th>Book</th><th>Close</th><th>Result</th><th>P/L</th><th></th></tr></thead><tbody>` +
-    (bets.length ? bets.map((b) => `<tr>
-      <td>${esc(b.placed_at.slice(0, 10))}</td><td>${esc(b.event)}</td>
-      <td>${b.player ? `${esc(b.player)} ` : ""}<b>${esc(b.selection)}</b> ${b.line ?? ""}<span class="mk">${esc(b.stat ? b.stat.replace(/_/g, " ") : b.market)}</span></td>
-      <td class="n">${b.odds > 0 ? "+" : ""}${b.odds}</td><td class="n">$${b.stake}</td><td>${b.book ? bookLabel(b.book) : ""}</td>
-      <td class="n">${b.closing_odds ?? "-"}</td>
-      <td>${b.result === "pending" ? `${b.grade_note ? `<span class="sub" title="${esc(b.grade_note)}">${b.home ? "auto " : ""}</span>` : ""}<select data-settle="${b.id}" aria-label="Settle bet"><option value="">pending</option><option>win</option><option>loss</option><option>push</option><option>void</option></select>` : `<span class="res ${esc(b.result)}">${esc(b.result)}</span>`}</td>
-      <td class="n ${(b.profit || 0) > 0 ? "pos" : (b.profit || 0) < 0 ? "neg" : ""}">${b.profit == null ? "" : (b.profit >= 0 ? "+" : "") + b.profit}</td>
-      <td><button class="secondary" data-del="${b.id}" title="Delete bet" aria-label="Delete bet">✕</button></td></tr>`).join("")
-      : `<tr class="empty-row"><td colspan="10">No bets yet. Log one above, or tell Jaiden "log 1 unit on KC -3 at -110".</td></tr>`) + "</tbody>";
-  $$("[data-settle]").forEach((s) => s.addEventListener("change", async () => {
-    if (!s.value) return;
-    await api(`/api/bets/${s.dataset.settle}/settle`, { method: "POST", body: JSON.stringify({ result: s.value }) });
-    toast(`Settled as ${s.value}`);
-    loadBets();
-  }));
-  $$("[data-del]").forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm("Delete this bet?")) return;
-    await api(`/api/bets/${b.dataset.del}`, { method: "DELETE" });
-    loadBets();
-  }));
-}
-
-function drawInsights(ins) {
-  const el = $("#insights");
-  if (!ins || (!ins.leaks.length && !ins.strengths.length)) { el.hidden = true; return; }
-  const line = (r) => `<li><b>${esc(r.name)}</b> <span class="sub">(${esc(r.kind)}, ${r.bets} bets)</span> ROI ${r.roi_pct == null ? "-" : (r.roi_pct > 0 ? "+" : "") + r.roi_pct.toFixed(1) + "%"}${r.avg_clv_pct == null ? "" : `, CLV ${r.avg_clv_pct > 0 ? "+" : ""}${r.avg_clv_pct.toFixed(1)}%`}</li>`;
-  el.hidden = false;
-  el.innerHTML = `<div class="card-head"><h2>Where you win and where you leak</h2><span class="sub">groups of ${ins.min_bets}+ bets</span></div>
-    <div class="ins-grid">${ins.strengths.length ? `<div><h3 class="pos">Working</h3><ul>${ins.strengths.map(line).join("")}</ul></div>` : ""}
-    ${ins.leaks.length ? `<div><h3 class="neg">Leaking</h3><ul>${ins.leaks.map(line).join("")}</ul></div>` : ""}</div>`;
-}
-
-function drawPL(bets) {
-  const settled = bets.filter((b) => b.result !== "pending" && b.profit != null)
-    .sort((a, b) => a.placed_at.localeCompare(b.placed_at) || a.id - b.id);
-  plChart?.destroy();
-  if (settled.length < 2 || !window.Chart) { $("#plCard").hidden = true; return; }
-  $("#plCard").hidden = false;
-  let run = 0;
-  const pts = [0, ...settled.map((b) => (run = +(run + b.profit).toFixed(2)))];
-  $("#plSub").textContent = `${settled.length} settled bets`;
-  const line = css("--accent"), text2 = css("--text-2"), grid = css("--grid"), ref = css("--ref-line");
-  const ctx = $("#plChart").getContext("2d");
-  const fill = ctx.createLinearGradient(0, 0, 0, 240);
-  fill.addColorStop(0, line + "33"); fill.addColorStop(1, line + "00");
-  plChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      labels: ["Start", ...settled.map((b) => b.placed_at.slice(5, 10))],
-      datasets: [{ data: pts, borderColor: line, backgroundColor: fill, fill: "origin", borderWidth: 2, tension: 0,
-        pointRadius: 0, pointHoverRadius: 5, pointHoverBackgroundColor: line, pointHoverBorderColor: css("--surface"), pointHoverBorderWidth: 2 }],
-    },
-    options: {
-      maintainAspectRatio: false,
-      animation: reducedMotion() ? false : { duration: 600 },
-      interaction: { mode: "index", intersect: false },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          displayColors: false, padding: 10,
-          callbacks: {
-            title: (c) => { const b = settled[c[0].dataIndex - 1]; return b ? `${b.event} · ${b.placed_at.slice(0, 10)}` : "Start"; },
-            label: (c) => { const b = settled[c.dataIndex - 1]; if (!b) return "Running total: $0"; return [`${b.selection} ${b.line ?? ""} (${b.result}, ${b.profit >= 0 ? "+" : ""}$${b.profit})`, `Running total: ${c.parsed.y >= 0 ? "+" : ""}$${c.parsed.y}`]; },
-          },
-        },
-      },
-      scales: {
-        y: { ticks: { color: text2, callback: (v) => `${v < 0 ? "-" : ""}$${Math.abs(v)}` }, border: { display: false },
-          grid: { color: (c) => (c.tick.value === 0 ? ref : grid), lineWidth: (c) => (c.tick.value === 0 ? 1.5 : 1) } },
-        x: { ticks: { color: text2, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { display: false } },
-      },
-    },
-  });
-}
-
-/* log a bet: the game comes from the schedule so Jaiden can grade it and capture the closing line */
-const PROP_STATS = { nba: ["points", "rebounds", "assists", "threes"], nfl: ["passing_yards", "rushing_yards", "receiving_yards", "receptions"],
-  mlb: ["strikeouts", "hits", "total_bases"], nhl: ["shots_on_goal", "points", "saves"] };
-let betGames = [];
-const gameTime = (iso) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }) + " ET";
-
-async function loadGames() {
-  const sport = $("#bfSport").value, sel = $("#bfGame");
-  sel.innerHTML = `<option value="">Loading games…</option>`;
-  try { betGames = await api(`/api/games?sport=${sport}`); } catch { betGames = []; }
-  sel.innerHTML = betGames.length
-    ? betGames.map((g, i) => `<option value="${i}">${esc(g.away)} @ ${esc(g.home)} · ${esc(gameTime(g.start))}</option>`).join("")
-    : `<option value="">No upcoming ${sport.toUpperCase()} games today or tomorrow</option>`;
-  window.booksReady.then((o) => { const b = $("#bfBook"); if (b.options.length < 2) b.innerHTML = `<option value="">Choose…</option>` + o.books.map((x) => `<option value="${x.key}">${esc(x.name)}</option>`).join(""); });
-  $("#bfStat").innerHTML = PROP_STATS[sport].map((s) => `<option value="${s}">${s.replace(/_/g, " ")}</option>`).join("");
-  syncBetForm();
-}
-function syncBetForm() {
-  const g = betGames[Number($("#bfGame").value)], m = $("#bfMarket").value;
-  const sides = m === "totals" || m === "prop" ? ["Over", "Under"] : g ? [g.away, g.home] : [];
-  $("#bfSide").innerHTML = sides.map((s) => `<option>${esc(s)}</option>`).join("");
-  $$("#betForm [data-prop]").forEach((el) => { el.hidden = m !== "prop"; });
-  $("#bfPlayer").required = m === "prop";
-  $("#bfLineWrap").hidden = m === "h2h";
-  $("#bfLine").required = m !== "h2h";
-  $("#bfLine").placeholder = m === "spreads" ? "-3.5 (that team's line)" : "6.5";
-}
-$("#bfSport").addEventListener("change", loadGames);
-$("#bfGame").addEventListener("change", syncBetForm);
-$("#bfMarket").addEventListener("change", syncBetForm);
-$("#betForm").closest("details").addEventListener("toggle", (e) => { if (e.target.open && !betGames.length) loadGames(); });
-
-$("#betForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = Object.fromEntries(new FormData(e.target).entries()), g = betGames[Number(f.game)];
-  if (!g) { toast("Pick a game first"); return; }
-  const bet = { sport: f.sport, event: `${g.away} @ ${g.home}`, home: g.home, away: g.away, commence_time: g.start, market: f.market,
-    selection: f.selection, odds: Number(f.odds), stake: Number(f.stake), book: f.book,
-    line: f.market === "h2h" || f.line === "" ? null : Number(f.line) };
-  if (f.market === "prop") { bet.player = f.player.trim(); bet.stat = f.stat; }
-  for (const k of Object.keys(bet)) if (bet[k] === "" || bet[k] === null) delete bet[k];
-  try { await api("/api/bets", { method: "POST", body: JSON.stringify(bet) }); } catch (err) { toast(err.message); return; }
-  e.target.reset();
-  loadGames();
-  toast("Bet logged. Jaiden will grade it after the game.");
-  loadBets();
-});
 
 /* ---------------- profile ---------------- */
 const NUM_FIELDS = ["bankroll", "unit_size", "kelly_fraction", "min_edge_pct"];
