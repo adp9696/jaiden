@@ -1,4 +1,5 @@
 """Public track record: the hash-chained ledger, pick rules, closing lines, grading and the public API."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -198,6 +199,61 @@ def test_capture_closing_when_line_moved_has_no_clv(monkeypatch):
     tracker.capture_closing(now=start - timedelta(minutes=8))
     row = db.list_picks()[0]
     assert row["clv_pct"] is None and "moved" in row["close_note"]
+
+
+def test_a_missing_close_is_retried_until_the_start(monkeypatch):
+    monkeypatch.setattr(config, "ODDS_API_KEY", "k")
+    start = NOW + timedelta(hours=5)
+    db.add_pick(pick(1, price=105, point=-3.5))
+    at = {"pt": -5.5}
+    monkeypatch.setattr(tracker.odds_api, "event_odds", lambda *a, **k: event(
+        "e1", {b: book(-110, -110, home_pt=at["pt"]) for b in ("pinnacle", "novig", "draftkings")}))
+    assert tracker.capture_closing(now=start - timedelta(minutes=11)) == 0
+    row = db.list_picks()[0]
+    assert row["close_at"] is None and "moved" in row["close_note"]
+    at["pt"] = -3.5
+    assert tracker.capture_closing(now=start - timedelta(minutes=6)) == 1
+    row = db.list_picks()[0]
+    assert row["clv_pct"] == pytest.approx(2.5, abs=0.01) and row["close_note"] is None and row["close_at"]
+    assert row["close_source"] == "pinnacle" and json.loads(row["close_refs"]) == {"novig": 0.5, "pinnacle": 0.5}
+    assert tracker.summary()["recent"][0]["close_refs"]["novig"] == 0.5 and db.verify_pick_chain()["ok"]
+
+
+def test_no_closing_price_is_taken_after_the_start(monkeypatch):
+    monkeypatch.setattr(config, "ODDS_API_KEY", "k")
+    start = NOW + timedelta(hours=5)
+    db.add_pick(pick(1))
+    asked = []
+    monkeypatch.setattr(tracker.odds_api, "event_odds", lambda *a, **k: asked.append(1) or event("e1", {"pinnacle": book(-110, -110)}))
+    assert tracker.capture_closing(now=start) == tracker.capture_closing(now=start + timedelta(minutes=2)) == 0
+    assert asked == [] and db.list_picks()[0]["clv_pct"] is None
+
+
+def test_a_close_that_never_came_keeps_its_reason(monkeypatch):
+    db.update_pick(db.add_pick(pick(1)), {"close_note": tracker.NO_CLOSE})
+    monkeypatch.setattr(tracker, "grade_game", lambda p: ("win", 5.0, None))
+    tracker.grade_pending(now=NOW + timedelta(hours=10))
+    row = db.list_picks()[0]
+    assert row["result"] == "win" and row["close_note"] == tracker.NO_CLOSE and row["close_at"]
+
+
+def test_clv_counts_graded_picks_only():
+    for i, (result, clv) in enumerate((("win", 2.0), ("loss", None), ("void", 50.0), ("pending", 50.0)), 1):
+        db.update_pick(db.add_pick(pick(i)), {"result": result, "units": 0.0, "close_at": iso(NOW), "clv_pct": clv})
+    s = tracker.summary()
+    assert (s["overall"]["clv_n"], s["overall"]["graded"], s["overall"]["clv_avg_pct"]) == (1, 2, 2.0)
+    assert s["series"][-1]["clv_avg"] == 2.0
+
+
+def test_an_older_database_gains_the_closing_columns():
+    db.add_pick(pick(1))
+    with db.connect() as c:
+        for col in db.PICK_CLOSE_META:
+            c.execute(f"ALTER TABLE picks DROP COLUMN {col}")
+    db._initialized.clear()
+    db.add_pick(pick(2))
+    assert db.verify_pick_chain() == {**db.verify_pick_chain(), "ok": True, "picks": 2}
+    assert [r["close_source"] for r in db.list_picks()] == [None, None]
 
 
 def test_capture_closing_ignores_games_far_away(monkeypatch):

@@ -117,7 +117,7 @@ def _pick(**kw):
 
 def test_closing_price_ignores_the_book_we_bet_at():
     e = ev({"fanduel": prop(300, -500), "novig": prop(-110, -110), "pinnacle": prop(-110, -110)})
-    assert tracker._closing_fair(e, _pick()) == pytest.approx(0.5)
+    assert tracker._closing_fair(e, _pick())["prob"] == pytest.approx(0.5)
     assert tracker._closing_fair(ev({"fanduel": prop(120, -150), "novig": prop(-110, -110)}), _pick()) is None
 
 

@@ -271,7 +271,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "cost_cents" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage)")}:
         conn.execute("ALTER TABLE usage ADD COLUMN cost_cents INTEGER")
     pcols = {r["name"] for r in conn.execute("PRAGMA table_info(picks)")}
-    for col in PICK_META:
+    for col in (*PICK_META, *PICK_CLOSE_META):
         if col not in pcols:
             conn.execute(f"ALTER TABLE picks ADD COLUMN {col} TEXT")
     bcols = {r["name"] for r in conn.execute("PRAGMA table_info(bets)")}
@@ -903,7 +903,9 @@ def retire_model(model_id: int) -> bool:
 PICK_FIXED = ("created_at", "sport", "kind", "event_id", "event", "home", "away", "commence_time", "market", "player",
               "stat", "selection", "point", "book", "price", "fair_prob", "fair_odds", "fair_source", "ev_pct",
               "model_prob", "model_ev_pct", "sample_n")
-PICK_RESULT_FIELDS = ("close_at", "close_fair_prob", "close_point", "clv_pct", "close_note",
+# Which books set the closing price. Added later than the table, so older picks have none.
+PICK_CLOSE_META = ("close_source", "close_refs")
+PICK_RESULT_FIELDS = ("close_at", "close_fair_prob", "close_point", "clv_pct", "close_note", *PICK_CLOSE_META,
                       "result", "actual", "units", "graded_at", "grade_note")
 # Not part of the hash, so rows from before these columns existed still verify. Written once, never updated.
 PICK_META = ("method", "refs")

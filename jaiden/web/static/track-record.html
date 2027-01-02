@@ -159,8 +159,8 @@
       t("Record", `${o.wins}-${o.losses}-${o.pushes}`, "wins-losses-pushes") +
       t("Units", sgn(o.units), "1 unit flat per pick", cls(o.units)) +
       t("ROI", o.roi_pct == null ? "–" : sgn(o.roi_pct, 1) + "%", o.roi_ci95 == null ? "need more picks" : `95% range ±${o.roi_ci95}%`, cls(o.roi_pct)) +
-      t("Avg closing-line value", o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%", o.clv_ci95 == null ? "need more picks" : `±${o.clv_ci95}% · ${o.clv_n} picks`, cls(o.clv_avg_pct)) +
-      t("Beat the closing line", o.clv_positive_pct == null ? "–" : o.clv_positive_pct + "%", "of picks with a closing line");
+      t("Avg closing-line value", o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%", o.clv_ci95 == null ? "need more picks" : `±${o.clv_ci95}% · ${o.clv_n} of ${o.graded} graded picks`, cls(o.clv_avg_pct)) +
+      t("Beat the closing line", o.clv_positive_pct == null ? "–" : o.clv_positive_pct + "%", "of graded picks with a closing line");
     const n = o.graded;
     $("#note").innerHTML = n === 0
       ? "The ledger just started, so there are no graded picks yet. Check back after tonight's games."
@@ -230,6 +230,13 @@
         <td class="num ${cls(o.clv_avg_pct)}">${o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%"}</td></tr>`).join("");
   }
 
+  function closedBy(p) {
+    if (!p.close_source) return "";
+    const books = p.close_source.startsWith("blend: ") ? p.close_source.slice(7).split("+") : null;
+    const said = (b) => esc(bookName(b)) + (p.close_refs && p.close_refs[b] != null ? ` ${pct(p.close_refs[b])}` : "");
+    return books ? ` Closing price from a blend of ${books.length} books (${books.map(said).join(", ")}).` : ` Closing price from ${esc(bookName(p.close_source))}.`;
+  }
+
   // "Why this pick": the numbers behind it, in plain words.
   function why(p) {
     const bits = [];
@@ -238,7 +245,7 @@
     const src = voters ? `A blend of ${voters.length} books with their margins removed (${voters.map(said).join(", ")})` : p.fair_source ? `${esc(/^consensus/.test(p.fair_source) ? "C" + p.fair_source.slice(1) : bookName(p.fair_source))}'s line with the sportsbook margin removed` : "The sharp no-vig line";
     if (p.fair_prob != null) bits.push(`<b>Fair price.</b> ${src} puts this side at <b>${pct(p.fair_prob)}</b> (${p.fair_odds != null ? price(p.fair_odds) : "–"}). ${esc(bookName(p.book))} was paying <b>${price(p.price)}</b>, which only needs ${pct(impl(p.price))} to break even. That gap is the <b>${sgn(p.ev_pct, 1)}% edge</b>.`);
     if (p.kind === "prop" && p.model_prob != null) bits.push(`<b>Second opinion.</b> Jaiden's own model, built from this player's last ${p.sample_n} games, gives ${pct(p.model_prob)} for the same side (${sgn(p.model_ev_pct, 1)}% edge at that price). A prop is only picked when both agree.`);
-    if (p.close_fair_prob != null) bits.push(`<b>Closing line.</b> Just before the game the fair chance was ${pct(p.close_fair_prob)}${p.clv_pct != null ? `, so the pick ${p.clv_pct > 0 ? "beat" : "did not beat"} the closing price (${sgn(p.clv_pct, 1)}%)` : ""}.`);
+    if (p.close_fair_prob != null) bits.push(`<b>Closing line.</b> Just before the game the fair chance was ${pct(p.close_fair_prob)}${p.clv_pct != null ? `, so the pick ${p.clv_pct > 0 ? "beat" : "did not beat"} the closing price (${sgn(p.clv_pct, 1)}%)` : ""}.${closedBy(p)}`);
     else if (p.close_note) bits.push(`<b>Closing line.</b> ${esc(p.close_note)}.`);
     if (p.result !== "pending" && p.grade_note) bits.push(`<b>Grading.</b> ${esc(p.grade_note)}`);
     bits.push(`<span class="mono">${esc(p.hash || "")}</span>`);
@@ -287,7 +294,7 @@
       `<b>Spread across books:</b> no more than ${r.max_per_book_per_day || "any number"} picks a day from any single sportsbook, so one slow-moving book can't fill the slate.`,
       `<b>Timing:</b> picks are made once a day, for games in the next ${r.horizon_hours} hours, from the prices available at that moment.`,
       `<b>Stake:</b> ${esc(r.stake)}, whatever the odds. No bankroll sizing, no parlays, no re-picking a game.`,
-      `<b>Closing line:</b> captured minutes before the start. Closing-line value is the expected value of the pick's price against the no-vig closing price at the same line; it is blank when the line moved or was pulled.`,
+      `<b>Closing line:</b> captured in the last 12 minutes before the scheduled start, never after it, and judged by the same books as the pick (the book we bet at doesn't count). Closing-line value is the expected value of the pick's price against the no-vig closing price at the same line; it is blank when the line moved or was pulled. Averages count graded picks only.`,
       `<b>Grading:</b> from final scores and official box-score stats. A player who didn't play voids the pick, and a pick that can't be graded after 72 hours is voided and shown as void. Nothing is deleted. A pick voided only because its result had not loaded is graded later and marked as corrected.`,
     ].map((x) => `<li>${x}</li>`).join("");
   }

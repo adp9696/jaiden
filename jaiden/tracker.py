@@ -42,7 +42,7 @@ DNP_AFTER_HOURS = 24.0   # a final game with no log row this long after the star
 EARLIEST_HOURS = {"nba": 2.0, "nfl": 2.5, "mlb": 2.5, "nhl": 2.0}        # with ESPN saying "final", grade from here
 VOID_AFTER = timedelta(hours=72)
 CLOSE_WINDOW_BEFORE = timedelta(minutes=12)
-CLOSE_WINDOW_AFTER = timedelta(minutes=3)
+CLOSE_WINDOW_AFTER = timedelta(minutes=3)        # users' logged bets only; picks never use a price from after the start
 
 
 # ------------------------------------------------------------------ helpers
@@ -271,8 +271,8 @@ def generate(now: datetime | None = None, sports: tuple[str, ...] | None = None)
 
 
 # ------------------------------------------------------------------ 2. closing line
-def _closing_fair(event: dict[str, Any], pick: dict[str, Any]) -> float | None:
-    """The fair closing probability of the picked side at the picked line, judged by the same rules as the pick (the
+def _closing_fair(event: dict[str, Any], pick: dict[str, Any]) -> dict[str, Any] | None:
+    """The fair closing price (see market.fair_for) of the picked side at the picked line, judged by the same rules as the pick (the
     book we bet at doesn't vote). None if that line is gone or too few reference books still quote it."""
     for p in market.board(event, pick["market"]):
         if market.player_key(p["description"]) != market.player_key(pick["player"]):
@@ -287,18 +287,21 @@ def _closing_fair(event: dict[str, Any], pick: dict[str, Any]) -> float | None:
             continue
         for s in p["sides"]:
             if s["selection"] == pick["selection"] and (pick["market"] == "h2h" or s["point"] == pick["point"]):
-                fair = market.fair_for(p, s["key"], pick["market"], exclude=pick.get("book"))
-                return fair["prob"] if fair else None
+                return market.fair_for(p, s["key"], pick["market"], exclude=pick.get("book"))
     return None
 
 
+NO_CLOSE = "line moved, was pulled, or too few reference books quoted it at the close"
+
+
 def capture_closing(now: datetime | None = None) -> int:
-    """Run every few minutes: for picks about to start, record the closing no-vig price of the picked side."""
+    """Run every few minutes: for picks about to start, record the closing no-vig price of the picked side. A line that
+    isn't there is looked for again on the next run, until the game starts. Returns how many closes were found."""
     if not config.ODDS_API_KEY:
         return 0
     now = now or _now()
     rows = db.list_picks("close_at IS NULL AND result='pending' AND commence_time > ? AND commence_time <= ?",
-                         (_iso(now - CLOSE_WINDOW_AFTER), _iso(now + CLOSE_WINDOW_BEFORE)))
+                         (_iso(now), _iso(now + CLOSE_WINDOW_BEFORE)))
     if not rows:
         return 0
     budget = Budget()
@@ -317,13 +320,13 @@ def capture_closing(now: datetime | None = None) -> int:
             continue
         for p in picks:
             fair = _closing_fair(e, p)
-            ch: dict[str, Any] = {"close_at": _iso(now)}
-            if fair:
-                ch.update(close_fair_prob=round(fair, 4), close_point=p["point"],
-                          clv_pct=round(om.ev_pct(fair, p["price"]), 2))
-            else:
-                ch["close_note"] = "line moved, was pulled, or too few reference books quoted it at the close"
-            db.update_pick(p["id"], ch)
+            if not fair:                         # no close_at, so the next run tries again
+                db.update_pick(p["id"], {"close_note": NO_CLOSE})
+                continue
+            db.update_pick(p["id"], {
+                "close_at": _iso(now), "close_fair_prob": round(fair["prob"], 4), "close_point": p["point"],
+                "clv_pct": round(om.ev_pct(fair["prob"], p["price"]), 2), "close_note": None, "close_source": fair["source"],
+                "close_refs": json.dumps({b: round(v, 4) for b, v in fair["voters"].items()}, sort_keys=True)})
             done += 1
     return done
 
@@ -521,7 +524,7 @@ def grade_pending(now: datetime | None = None) -> dict[str, int]:
             ch.update(result=result, actual=actual, units=units_for(p["price"], result), graded_at=_iso(now),
                       grade_note=note)
             if not p["close_at"]:
-                ch.update(close_at=_iso(now), close_note="closing line was not captured")
+                ch.update(close_at=_iso(now), close_note=p["close_note"] or "closing line was not captured")
             db.update_pick(p["id"], ch)
             out["void" if result == "void" else "graded"] += 1
     finally:
@@ -604,7 +607,7 @@ def _mean_se(xs: list[float]) -> tuple[float | None, float | None]:
 def _block(rows: list[dict[str, Any]]) -> dict[str, Any]:
     done = [r for r in rows if r["result"] in ("win", "loss", "push")]
     units = [r["units"] for r in done]
-    clv = [r["clv_pct"] for r in rows if r["clv_pct"] is not None]
+    clv = [r["clv_pct"] for r in done if r["clv_pct"] is not None]      # graded picks only, like the units
     mean_u, se_u = _mean_se(units)
     mean_c, se_c = _mean_se(clv)
     return {
@@ -639,9 +642,9 @@ def summary(recent: int = 150) -> dict[str, Any]:
         d["picks"] += 1
         if r["result"] in ("win", "loss", "push"):
             d["units"] += r["units"]
-        if r["clv_pct"] is not None:
-            d["clv"] += r["clv_pct"]
-            d["clv_n"] += 1
+            if r["clv_pct"] is not None:
+                d["clv"] += r["clv_pct"]
+                d["clv_n"] += 1
     for day in sorted(daily):
         d = daily[day]
         units += d["units"]
@@ -652,7 +655,8 @@ def summary(recent: int = 150) -> dict[str, Any]:
     shown = [{k: r[k] for k in ("id", "created_at", "sport", "kind", "event", "commence_time", "market", "player", "stat",
                                 "selection", "point", "book", "price", "fair_odds", "fair_source", "ev_pct", "model_prob",
                                 "model_ev_pct", "sample_n", "fair_prob", "close_fair_prob", "clv_pct", "close_note", "result", "actual", "units",
-                                "grade_note", "hash")} | {"refs": json.loads(r["refs"] or "{}")} for r in reversed(rows[-recent:] if recent else [])]
+                                "grade_note", "close_source", "hash")}
+             | {"refs": json.loads(r["refs"] or "{}"), "close_refs": json.loads(r["close_refs"] or "{}")} for r in reversed(rows[-recent:] if recent else [])]
     return {
         "since": rows[0]["created_at"] if rows else None,
         "overall": _block(rows), "by_sport": by_sport, "by_kind": by_kind, "by_book": by_book,
@@ -668,7 +672,7 @@ def summary(recent: int = 150) -> dict[str, Any]:
 
 CSV_FIELDS = ("id", "created_at", "sport", "kind", "event", "commence_time", "market", "player", "stat", "selection",
               "point", "book", "price", "fair_prob", "fair_source", "ev_pct", "model_prob", "model_ev_pct", "sample_n",
-              "close_fair_prob", "clv_pct", "result", "actual", "units", "graded_at", "prev_hash", "hash")
+              "close_fair_prob", "clv_pct", "result", "actual", "units", "graded_at", "prev_hash", "hash", "close_source")
 
 
 def export_csv() -> str:
@@ -873,8 +877,9 @@ def capture_user_closing(now: datetime | None = None) -> int:
         _clv_credits_spend(_cost(len(markets)), now)
         for b, p in items:
             fair = _closing_fair(e, p)
-            if fair and 0 < fair < 1:
-                db.update_bet(b["id"], {"close_fair_prob": round(fair, 4), "closing_odds": om.prob_to_american(fair),
+            prob = fair["prob"] if fair else None
+            if prob and 0 < prob < 1:
+                db.update_bet(b["id"], {"close_fair_prob": round(prob, 4), "closing_odds": om.prob_to_american(prob),
                                         "closing_line": p["point"]}, b["user_id"])
                 done += 1
     return done
