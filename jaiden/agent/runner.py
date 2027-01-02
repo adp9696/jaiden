@@ -25,10 +25,10 @@ from jaiden.store import db
 
 READ_ONLY_BUILTINS = {"web_search", "web_fetch", "read", "glob", "grep"}
 TOOL_LABELS = {
-    "get_odds": "Pulling live odds", "line_movement": "Checking line movement", "find_edges": "Scanning for +EV prices",
-    "team_trends": "Testing historical trends", "scan_slate": "Discovering slate angles",
-    "player_prop_analysis": "Analyzing player game logs", "matchup_report": "Building matchup report",
-    "injuries": "Checking injuries", "weather": "Checking weather", "schedule": "Loading schedule",
+    "get_odds": "Pulling live odds", "line_movement": "Checking line movement", "find_edges": "Looking for +EV prices",
+    "team_trends": "Checking past results", "scan_slate": "Looking for trends in the games",
+    "player_prop_analysis": "Checking the player's past games", "matchup_report": "Comparing the two teams",
+    "injuries": "Checking injuries", "weather": "Checking weather", "schedule": "Loading the schedule",
     "get_profile": "Reading your profile", "update_profile": "Saving your preferences",
     "bankroll_calc": "Sizing the bet", "log_bet": "Logging bet", "settle_bet": "Settling bet",
     "my_performance": "Reviewing your results", "odds_api_credits": "Checking API credits",

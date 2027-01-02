@@ -79,7 +79,7 @@ async function loadHistory() {
   const chats = await api("/api/chats").catch(() => []);
   $("#history").innerHTML = chats.length
     ? chats.map((c) => `<li data-id="${esc(c.chat_id)}" class="${c.chat_id === chatId ? "active" : ""}" title="${esc(c.title)}"><span>${esc(c.title)}</span><button type="button" class="del" aria-label="Delete chat: ${esc(c.title)}" title="Delete chat">${ICON.trash}</button></li>`).join("")
-    : `<li class="empty">No research yet</li>`;
+    : `<li class="empty">No chats yet</li>`;
   $$("#history li[data-id]").forEach((li) => li.addEventListener("click", (e) => (e.target.closest(".del") ? deleteChat(li.dataset.id) : openChat(li.dataset.id))));
 }
 async function deleteChat(id) {
@@ -115,7 +115,7 @@ function renderGreeting() {
   const part = h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
   const name = (profile.name || "").trim().split(/\s+/)[0];
   $("#greeting").innerHTML = name ? `${part}, <span class="name">${esc(name)}</span>.` : `${part}.`;
-  $("#todayLabel").textContent = `${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })} · Markets open`;
+  $("#todayLabel").textContent = `${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}`;
 }
 
 const slate = {};      // sport -> games
@@ -243,24 +243,24 @@ $("#stop").addEventListener("click", () => chatId && fetch(`/api/chats/${chatId}
 
 /* While Jaiden works: one compact line with a rotating status, not a live checklist. */
 const QUIPS = [
-  "Interrogating the closing line",
-  "Removing the vig, gently",
-  "Asking the sharp books what they really think",
+  "Checking every sportsbook",
+  "Working out the fair price",
+  "Seeing what the sharpest books think",
   "Reading box scores so you don't have to",
-  "Fading recency bias",
+  "Not overreacting to last night",
   "Running the numbers. Then running them again",
   "Ignoring a guy online with a 'lock of the century'",
   "Talking myself out of a 12-leg parlay",
   "Checking which way the wind is blowing",
-  "Separating signal from noise",
+  "Telling luck from skill",
   "Doing the math the books hope you skip",
-  "Looking for steam",
-  "Consulting 20 years of closing lines",
+  "Looking for +EV",
+  "Looking back at years of past games",
   "Pretending a 3-game sample means nothing",
   "Sharpening pencils",
   "Checking who's actually playing tonight",
   "Squinting at the injury report",
-  "Converting vibes into probabilities",
+  "Turning gut feelings into numbers",
 ];
 const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function stepLabel(ev) {
@@ -379,7 +379,6 @@ async function send(text) {
 }
 
 /* ---------------- profile ---------------- */
-const NUM_FIELDS = ["bankroll", "unit_size", "kelly_fraction", "min_edge_pct"];
 
 /* A multi-select dropdown: a button showing what is chosen, a searchable checklist underneath. `options` are
    {value, label, icon (html), group, hint}. get() returns the chosen values. */
@@ -435,16 +434,11 @@ async function loadProfileForm() {
   const form = $("#profileForm");
   for (const [k, v] of Object.entries(profile)) {
     const el = form.elements[k];
-    if (el && !Array.isArray(v)) {
-      if (k === "kelly_fraction" && ![...el.options].some((x) => Number(x.value) === Number(v))) el.add(new Option(`Custom (${v})`, String(v)));
-      el.value = v ?? "";
-    }
+    if (el && !Array.isArray(v)) el.value = v ?? "";
   }
   const upper = (s) => s.toUpperCase();
   const defs = {
     books: ["#msBooks", o.books.map((b) => ({ value: b.key, label: b.name, icon: bookBadge(b.key), hint: b.pick ? "Jaiden picks here" : "" })), "Choose your sportsbooks", "books"],
-    sports: ["#msSports", o.sports.map((s) => ({ value: s, label: upper(s) })), "Choose leagues", "leagues"],
-    focus: ["#msFocus", o.focus.map((f) => ({ value: f, label: f[0].toUpperCase() + f.slice(1) })), "Choose what you bet", "selected"],
     favorite_teams: ["#msTeams", o.sports.flatMap((s) => (o.teams[s] || []).map((t) => ({ value: t.code, label: t.name, group: upper(s), hint: t.code }))), "Choose teams", "teams"],
   };
   for (const [k, [sel, options, ph, noun]] of Object.entries(defs)) {
@@ -455,7 +449,7 @@ async function loadProfileForm() {
 $("#profileForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target).entries());
-  for (const k of NUM_FIELDS) f[k] = Number(f[k]);
+  f.unit_size = Number(f.unit_size);
   for (const k of Object.keys(pickers)) f[k] = pickers[k].get();
   profile = await api("/api/profile", { method: "PUT", body: JSON.stringify(f) });
   renderGreeting();

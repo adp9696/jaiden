@@ -39,3 +39,16 @@ def test_options_endpoint_lists_every_choice(monkeypatch):
     assert all({"name", "color", "initials", "pick"} <= set(b) for b in o["books"])
     assert o["sports"] == list(config.SPORTS) and "props" in o["focus"]
     assert {"code": "BOS", "name": "Boston Celtics"} in o["teams"]["nba"]
+
+
+def test_bankroll_follows_usual_bet_until_it_is_set():
+    assert db.update_profile({"unit_size": 25}, "b1")["bankroll"] == 2500      # never set: 100 usual bets
+    assert db.update_profile({"bankroll": 800}, "b1")["bankroll"] == 800       # told Jaiden in chat
+    assert db.update_profile({"unit_size": 40}, "b1")["bankroll"] == 800       # theirs is left alone
+    assert db.update_profile({"unit_size": 5, "bankroll": 300}, "b2")["bankroll"] == 300
+
+
+def test_saving_the_short_form_keeps_everything_else():
+    db.update_profile({"bankroll": 900, "sports": ["nhl"], "state": "NJ", "notes": "no parlays", "min_edge_pct": 3}, "b3")
+    p = db.update_profile({"name": "Al", "unit_size": 20, "books": ["draftkings"], "favorite_teams": ["BOS"]}, "b3")
+    assert (p["bankroll"], p["sports"], p["state"], p["notes"], p["min_edge_pct"]) == (900, ["nhl"], "NJ", "no parlays", 3)

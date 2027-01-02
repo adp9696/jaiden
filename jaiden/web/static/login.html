@@ -21,7 +21,7 @@
 <main class="auth">
   <div class="auth-card">
     <h1 id="title">Welcome back</h1>
-    <p class="sub" id="sub">Log in to your research desk.</p>
+    <p class="sub" id="sub">Log in and ask away.</p>
     <div class="msg" id="msg" role="alert" hidden></div>
 
     <form id="form" novalidate>
@@ -43,7 +43,7 @@
   const form = $("#form");
   let mode = "login", token = "", plan = "", interval = "month";
   const MODES = {
-    login: { title: "Welcome back", sub: "Log in to your research desk.", submit: "Log in",
+    login: { title: "Welcome back", sub: "Log in and ask away.", submit: "Log in",
              alt: `New to Jaiden? <button type="button" data-go="signup">Create an account</button>` },
     signup: { title: "Create your account", sub: "Start with 3 free questions a week. No card needed.", submit: "Create account",
               alt: `Already have an account? <button type="button" data-go="login">Log in</button>` },

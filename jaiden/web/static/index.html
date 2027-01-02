@@ -17,12 +17,12 @@
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <span class="logo" aria-hidden="true">J</span>
-      <div><b>Jaiden</b><!--beta--><small>Betting research desk</small></div>
+      <div><b>Jaiden</b><!--beta--><small>Your betting assistant</small></div>
     </div>
 
     <button class="new-chat" id="newChat">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      New research
+      New chat
       <kbd>Ctrl K</kbd>
     </button>
 
@@ -77,7 +77,7 @@
 
           <section class="slate" id="slate" hidden>
             <div class="slate-head">
-              <h2>On the board</h2>
+              <h2>Games</h2>
               <div class="sport-switch" id="sportSwitch" role="tablist" aria-label="League"></div>
             </div>
             <div class="slate-strip" id="slateStrip"></div>
@@ -156,29 +156,14 @@
     <section class="view" id="view-profile">
       <header class="page-head">
         <h1>Profile</h1>
-        <p>Jaiden checks prices at every book it can reach, starting with your preferred ones, and sizes stakes to your bankroll. It also remembers preferences you mention in chat.</p>
+        <p>Four quick things. Anything else, like your state or how careful you want to be, just tell Jaiden in chat and it will remember.</p>
       </header>
       <form class="profile-form" id="profileForm">
         <fieldset class="card">
-          <legend>You</legend>
           <label>Name<input name="name" placeholder="What should Jaiden call you?"></label>
-          <label>State<input name="state" placeholder="e.g. NJ"></label>
-          <div class="field"><span class="lbl">Sports</span><div class="ms" id="msSports"></div></div>
-          <div class="field"><span class="lbl">Favorite teams</span><div class="ms" id="msTeams"></div></div>
-        </fieldset>
-        <fieldset class="card">
-          <legend>Bankroll and sizing</legend>
-          <label>Bankroll $<input name="bankroll" type="number" step="1"></label>
-          <label>Unit size $<input name="unit_size" type="number" step="1"></label>
-          <label>Kelly fraction<select name="kelly_fraction" id="kellySel"><option value="0.25">Quarter (0.25)</option><option value="0.5">Half (0.5)</option><option value="1">Full (1.0)</option></select></label>
-          <label>Min edge %<input name="min_edge_pct" type="number" step="0.5"></label>
-          <label>Risk tolerance<select name="risk_tolerance"><option>conservative</option><option>moderate</option><option>aggressive</option></select></label>
-        </fieldset>
-        <fieldset class="card">
-          <legend>Books and focus</legend>
-          <div class="field wide"><span class="lbl">Sportsbooks you have accounts with</span><div class="ms" id="msBooks"></div></div>
-          <div class="field wide"><span class="lbl">Focus</span><div class="ms" id="msFocus"></div></div>
-          <label class="wide">Notes<textarea name="notes" rows="3" placeholder="How you like to bet, what to avoid…"></textarea></label>
+          <label>Usual bet size $<input name="unit_size" type="number" min="1" step="any" required></label>
+          <div class="field wide"><span class="lbl">Your sportsbooks</span><div class="ms" id="msBooks"></div></div>
+          <div class="field wide"><span class="lbl">Favorite teams</span><div class="ms" id="msTeams"></div></div>
         </fieldset>
         <div class="form-actions"><button type="submit" class="primary">Save profile</button></div>
       </form>

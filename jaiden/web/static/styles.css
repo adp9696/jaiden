@@ -359,7 +359,7 @@ button.secondary:hover { color: var(--text); }
 .empty-row td { text-align: center; color: var(--text-3); padding: 28px; white-space: normal; }
 
 /* profile */
-.profile-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.profile-form { display: grid; gap: 16px; max-width: 620px; }
 .profile-form fieldset { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
 .profile-form legend { float: left; grid-column: 1 / -1; width: 100%; font-size: 15px; font-weight: 650; padding: 0; margin-bottom: 2px; }
 .profile-form .wide { grid-column: 1 / -1; }

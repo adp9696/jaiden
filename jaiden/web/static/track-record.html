@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Track record · Jaiden</title>
-  <meta name="description" content="Every pick Jaiden makes, logged before the game, graded from final results, with closing-line value. Nothing is removed or edited.">
+  <meta name="description" content="Every pick Jaiden makes in public: wins, losses and money won or lost. Picks are saved before the game and never changed.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap">
@@ -14,20 +14,19 @@
   <style>
     .tr h1 { font-size: clamp(30px, 4.5vw, 44px); letter-spacing: -.03em; margin: 0 0 10px; }
     .tr .lede { color: var(--text-2); max-width: 720px; margin: 0 0 22px; }
-    .tr-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 22px 0; }
+    .tr-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 22px 0; }
     .tr-tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
     .tr-tile small { display: block; color: var(--text-3); font-size: 12.5px; margin-bottom: 2px; }
     .tr-tile b { display: block; font-family: var(--mono); font-size: 24px; letter-spacing: -.02em; }
     .tr-tile span { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
     .tr-note { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; font-size: 14px; color: var(--text-2); }
     .tr h2 { font-size: 20px; margin: 34px 0 10px; letter-spacing: -.01em; }
-    .tr-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .tr-chart { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 14px 8px; position: relative; }
     .tr-chart h3 { margin: 0 0 6px; font-size: 14px; color: var(--text-2); font-weight: 600; }
     .tr-chart svg { width: 100%; height: 190px; display: block; overflow: visible; }
     .tr-chart .grid { stroke: var(--border); stroke-width: 1; }
     .tr-chart .zero { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; }
-    .tr-chart .tick { fill: var(--text-3); font-size: 11px; font-family: var(--mono); font-weight: 500; }
+    .tr-chart .tick { stroke: none; fill: var(--text-3); font-size: 11px; font-family: var(--mono); font-weight: 500; }
     .tr-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
     .tr-chart .dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
     .tr-tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
@@ -55,8 +54,12 @@
     .tr-filters button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
     .tr-method { color: var(--text-2); font-size: 14.5px; max-width: 760px; }
     .tr-method li { margin-bottom: 6px; }
+    .tr-more { margin-top: 34px; border-top: 1px solid var(--border); }
+    .tr-more > summary { cursor: pointer; padding: 18px 2px; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+    .tr-more > summary small { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
+    .tr-more > h2:first-of-type { margin-top: 10px; }
     .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; color: var(--text-3); }
-    @media (max-width: 760px) { .tr-charts { grid-template-columns: 1fr; } .tr-tiles { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 760px) { .tr-tiles { grid-template-columns: repeat(2, 1fr); } }
   </style>
 </head>
 <body class="site">
@@ -65,7 +68,7 @@
     <a class="brand" href="/"><span class="logo" aria-hidden="true">J</span><b>Jaiden</b><!--beta--></a>
     <nav>
       <a href="/#how" class="hide-sm">How it works</a>
-      <a href="/#pricing" class="hide-sm">Pricing</a>
+      <a href="/#pricing" class="hide-sm" id="navPricing">Pricing</a>
       <a href="/login" id="navLogin">Log in</a>
       <a href="/login#signup" class="btn solid sm" id="navCta">Start free</a>
     </nav>
@@ -74,20 +77,27 @@
 
 <main class="wrap tr" style="padding-top: 44px; padding-bottom: 60px;">
   <h1>Track record</h1>
-  <p class="lede">A public test of Jaiden's analysis. Every day it publishes a slate of game lines and player props chosen by fixed rules, logged before the game with its price and book, graded from the final result, and measured against the closing line. Picks are never edited or removed, and a bad day stays on the page.</p>
-
-  <div class="tr-about">
-    <b>What this is, and what it isn't.</b> This slate is automated: no one hand-picks it, and it exists to show whether Jaiden's edge-finding holds up in public. Jaiden itself is a research assistant. You ask it about any game, prop or trend and it checks live prices across 20 sportsbooks, the fair line, game logs, trends and your bankroll, then explains why. <a href="/#ask">See what you can ask</a>.
-  </div>
+  <p class="lede">Every day Jaiden picks a few bets in public, before the games start. This page shows how they did. Picks are never changed or deleted, win or lose.</p>
 
   <div class="tr-tiles" id="tiles"></div>
   <div class="tr-note" id="note"></div>
 
-  <h2>Results over time</h2>
-  <div class="tr-charts">
-    <div class="tr-chart"><h3>Cumulative units (1 unit per pick)</h3><svg id="chartUnits" role="img" aria-label="Cumulative units by day"></svg><div class="tr-tip" id="tipUnits"></div></div>
-    <div class="tr-chart"><h3>Average closing-line value, % (cumulative)</h3><svg id="chartClv" role="img" aria-label="Average closing line value by day"></svg><div class="tr-tip" id="tipClv"></div></div>
-  </div>
+  <h2>Money won or lost, betting $10 on every pick</h2>
+  <div class="tr-chart"><svg id="chartUnits" role="img" aria-label="Money won or lost by day, betting $10 on every pick"></svg><div class="tr-tip" id="tipUnits"></div></div>
+
+  <h2>Every pick</h2>
+  <div class="tr-filters" id="filters"></div>
+  <p class="tr-method" style="margin:0 0 8px;font-size:13px">Click any pick to see why Jaiden made it.</p>
+  <div class="tr-scroll tall"><table class="tr-table" id="picks"></table></div>
+  <p class="tr-note" style="margin-top:10px">Showing the most recent 150 picks. <a href="/api/track-record/picks.csv">Download every pick (CSV)</a>. Times in the file are UTC.</p>
+
+  <details class="tr-more" id="more">
+  <summary>More detail<small>Closing line value, results by league and sportsbook, and how picks are made</small></summary>
+
+  <h2>Closing line value (CLV)</h2>
+  <p class="tr-method" style="margin-top:-4px">The closing line is the last price before a game starts, and it's usually the most accurate one. CLV measures whether a pick got a better price than that. Beating it again and again is an early sign of skill, because wins and losses take much longer to even out.</p>
+  <div class="tr-tiles" id="detailTiles"></div>
+  <div class="tr-chart"><h3>Average CLV so far, %</h3><svg id="chartClv" role="img" aria-label="Average closing line value by day"></svg><div class="tr-tip" id="tipClv"></div></div>
 
   <h2>By league and type</h2>
   <div class="tr-scroll"><table class="tr-table" id="breakdown"></table></div>
@@ -102,28 +112,23 @@
     <div class="tr-scroll"><table class="tr-table" id="bymethod"></table></div>
   </div>
 
-  <h2>Every pick</h2>
-  <div class="tr-filters" id="filters"></div>
-  <p class="tr-method" style="margin:0 0 8px;font-size:13px">Click any pick to see why Jaiden made it.</p>
-  <div class="tr-scroll tall"><table class="tr-table" id="picks"></table></div>
-  <p class="tr-note" style="margin-top:10px">Showing the most recent 150 picks. <a href="/api/track-record/picks.csv">Download the full ledger (CSV)</a> with each pick's hash. Times in the CSV are UTC.</p>
-
   <h2>How picks are made</h2>
   <ul class="tr-method" id="method"></ul>
 
   <h2>Ledger fingerprint</h2>
   <p class="tr-method">Each pick is chained to the one before it with a hash, so changing or deleting an old pick changes every later hash. Save this fingerprint today and compare it later to prove nothing was altered.</p>
   <p class="mono" id="fingerprint"></p>
+  </details>
 
   <div class="tr-cta">
     <div>
-      <h2>Want the reasoning, not just the pick?</h2>
-      <p>Ask Jaiden things like "is this prop worth it, and why?", "where is the best price on this line?" or "how big should this bet be for my bankroll?"</p>
+      <h2>Have a bet in mind?</h2>
+      <p>Ask Jaiden about any game or player and get a straight answer.</p>
     </div>
     <a class="btn solid" href="/login#signup">Try Jaiden free</a>
   </div>
 
-  <p class="tr-note" style="margin-top:26px">Past results don't predict future ones. Closing-line value is the earliest sign of skill; profit needs a large sample to mean anything. Jaiden provides research, not guarantees. 21+ only. Problem gambling? Call 1-800-GAMBLER.</p>
+  <p class="tr-note" style="margin-top:26px">Past results don't predict future ones. Jaiden provides research, not guarantees. 21+ only. Problem gambling? Call 1-800-GAMBLER.</p>
 </main>
 
 <footer class="site-foot">
@@ -150,31 +155,37 @@
   const bookName = (b) => (window.bookName && window.BOOKS[b] ? window.bookName(b) : BOOKS[b] || b);
   const impl = (p) => (p < 0 ? -p / (-p + 100) : 100 / (p + 100));
   const pct = (x, d = 1) => (x == null ? "–" : (x * 100).toFixed(d) + "%");
+  const BET = 10;      // dollars on every pick, for the money figures
+  const money = (u) => (u == null ? "–" : (u < 0 ? "−" : u > 0 ? "+" : "") + "$" + Math.abs(u * BET).toFixed(2));
   let data, filter = "all", open = null;
 
   function tiles(o) {
     const t = (k, v, s, c = "") => `<div class="tr-tile"><small>${k}</small><b class="${c}">${v}</b><span>${s}</span></div>`;
+    const decided = o.wins + o.losses;
     $("#tiles").innerHTML =
-      t("Picks tracked", o.picks.toLocaleString(), `${o.graded} graded · ${o.pending} pending${o.void ? ` · ${o.void} void` : ""}`) +
-      t("Record", `${o.wins}-${o.losses}-${o.pushes}`, "wins-losses-pushes") +
-      t("Units", sgn(o.units), "1 unit flat per pick", cls(o.units)) +
-      t("ROI", o.roi_pct == null ? "–" : sgn(o.roi_pct, 1) + "%", o.roi_ci95 == null ? "need more picks" : `95% range ±${o.roi_ci95}%`, cls(o.roi_pct)) +
-      t("Avg closing-line value", o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%", o.clv_ci95 == null ? "need more picks" : `±${o.clv_ci95}% · ${o.clv_n} of ${o.graded} graded picks`, cls(o.clv_avg_pct)) +
-      t("Beat the closing line", o.clv_positive_pct == null ? "–" : o.clv_positive_pct + "%", "of graded picks with a closing line");
+      t("Won", o.wins.toLocaleString(), o.pushes ? `plus ${o.pushes} tied (money back)` : "picks") +
+      t("Lost", o.losses.toLocaleString(), "picks") +
+      t("Win rate", decided ? (o.wins / decided * 100).toFixed(1) + "%" : "–", `${o.pending} pick${o.pending === 1 ? "" : "s"} still to play`) +
+      t("Money", money(o.units), "betting $10 on every pick", cls(o.units));
+    $("#detailTiles").innerHTML =
+      t("Average CLV", o.clv_avg_pct == null ? "–" : sgn(o.clv_avg_pct) + "%", o.clv_ci95 == null ? "need more picks" : `±${o.clv_ci95}% · ${o.clv_n} of ${o.graded} graded picks`, cls(o.clv_avg_pct)) +
+      t("Beat the closing line", o.clv_positive_pct == null ? "–" : o.clv_positive_pct + "%", "of graded picks with a closing line") +
+      t("Return on money bet (ROI)", o.roi_pct == null ? "–" : sgn(o.roi_pct, 1) + "%", o.roi_ci95 == null ? "need more picks" : `95% range ±${o.roi_ci95}%`, cls(o.roi_pct)) +
+      t("Picks tracked", o.picks.toLocaleString(), `${o.graded} graded · ${o.pending} pending${o.void ? ` · ${o.void} void` : ""}`);
     const n = o.graded;
     $("#note").innerHTML = n === 0
-      ? "The ledger just started, so there are no graded picks yet. Check back after tonight's games."
-      : n < 100
-        ? `<b>Small sample (${n} graded picks).</b> Win-loss results swing a lot over this few picks, so read the profit numbers lightly. Closing-line value settles sooner: about 100–200 picks make it meaningful.`
-        : `${n} graded picks. Profit still carries wide error bars (shown above); the closing-line value is the steadier measure.`;
+      ? "No finished picks yet. Check back after tonight's games."
+      : n < 500
+        ? `<b>It's still early.</b> After ${n} picks, luck can still explain a lot of the result, good or bad.`
+        : `Based on ${n.toLocaleString()} finished picks. Luck still plays a part, good or bad.`;
   }
 
   // One-series line chart with a crosshair tooltip. `key` is the field to plot.
-  function chart(svgSel, tipSel, series, key, fmt) {
+  function chart(svgSel, tipSel, series, key, fmt, axis = (v) => v) {
     const svg = $(svgSel), tip = $(tipSel);
     const pts = series.filter((d) => d[key] != null);
     if (pts.length < 2) { svg.outerHTML = `<div class="tr-empty" id="${svgSel.slice(1)}">Appears after two days of picks.</div>`; return; }
-    const W = 520, H = 190, L = 40, R = 10, T = 10, B = 22;
+    const W = Math.max(300, svg.clientWidth || 520), H = 190, L = 48, R = 10, T = 10, B = 22;
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     const ys = pts.map((d) => d[key]);
     let lo = Math.min(0, ...ys), hi = Math.max(0, ...ys);
@@ -183,7 +194,7 @@
     const x = (i) => L + (i / (pts.length - 1)) * (W - L - R);
     const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
     const ticks = [lo, (lo + hi) / 2, hi].map((v) => Math.round(v * 10) / 10);
-    let g = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join("");
+    let g = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${axis(v)}</text>`).join("");
     g += `<line class="zero" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>`;
     g += `<text class="tick" x="${L}" y="${H - 4}">${esc(pts[0].date)}</text><text class="tick" x="${W - R}" y="${H - 4}" text-anchor="end">${esc(pts[pts.length - 1].date)}</text>`;
     g += `<polyline class="line" points="${pts.map((d, i) => `${x(i)},${y(d[key])}`).join(" ")}"/>`;
@@ -191,7 +202,7 @@
     svg.innerHTML = g;
     const dot = svg.querySelector(".dot");
     svg.addEventListener("pointermove", (e) => {
-      const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W;
+      const m = svg.getScreenCTM(), px = (e.clientX - m.e) / m.a;
       const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - L) / (W - L - R)) * (pts.length - 1))));
       dot.style.display = ""; dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(pts[i][key]));
       tip.style.display = "block";
@@ -265,11 +276,11 @@
     const rows = data.recent.filter((p) => filter === "all" || p.sport === filter || p.kind === filter)
       .sort((a, b) => (a.result === "pending") !== (b.result === "pending") ? (a.result === "pending" ? -1 : 1)
         : a.result === "pending" ? t(a) - t(b) : t(b) - t(a));
-    $("#picks").innerHTML = `<tr><th>Game time (ET)</th><th>League</th><th>Pick</th><th>Game</th><th>Book</th><th class="num">Price</th><th class="num">EV</th><th class="num">CLV</th><th>Result</th><th class="num">Units</th></tr>` +
+    $("#picks").innerHTML = `<tr><th>Game time (ET)</th><th>League</th><th>Pick</th><th>Game</th><th>Book</th><th class="num">Price</th><th class="num">EV</th><th>Result</th><th class="num">$10 bet</th></tr>` +
       (rows.map((p) => `<tr class="pk" data-id="${p.id}" tabindex="0" aria-expanded="${open === p.id}"><td>${esc(fmtET(p.commence_time))}</td><td>${NAMES[p.sport]} ${p.kind === "prop" ? "prop" : ""}</td><td>${pickText(p)}</td><td>${esc(p.event)}</td><td>${window.bookLabel ? window.bookLabel(p.book) : esc(bookName(p.book))}</td>
-        <td class="num">${price(p.price)}</td><td class="num">${sgn(p.ev_pct, 1)}%</td><td class="num ${cls(p.clv_pct)}" title="${esc(p.close_note || "")}">${p.clv_pct == null ? "–" : sgn(p.clv_pct, 1) + "%"}</td>
+        <td class="num">${price(p.price)}</td><td class="num">${sgn(p.ev_pct, 1)}%</td>
         <td><span class="res ${p.result === "win" ? "pos" : p.result === "loss" ? "neg" : ""}" title="${esc(p.grade_note || "")}">${p.result}</span></td>
-        <td class="num ${cls(p.units)}">${p.units == null ? "–" : sgn(p.units)}</td></tr>${open === p.id ? `<tr class="why"><td colspan="10"><div class="why-box">${why(p)}</div></td></tr>` : ""}`).join("") || `<tr><td colspan="10" style="color:var(--text-3)">No picks yet.</td></tr>`);
+        <td class="num ${cls(p.units)}">${money(p.units)}</td></tr>${open === p.id ? `<tr class="why"><td colspan="9"><div class="why-box">${why(p)}</div></td></tr>` : ""}`).join("") || `<tr><td colspan="9" style="color:var(--text-3)">No picks yet.</td></tr>`);
   }
 
   function toggleWhy(e) {
@@ -299,11 +310,14 @@
     ].map((x) => `<li>${x}</li>`).join("");
   }
 
+  if (document.querySelector(".beta-pill")) $("#navPricing").hidden = true;
+
   fetch("/api/track-record").then((r) => r.json()).then((d) => {
     data = d;
     tiles(d.overall);
-    chart("#chartUnits", "#tipUnits", d.series, "units", (v) => sgn(v) + " units");
-    chart("#chartClv", "#tipClv", d.series, "clv_avg", (v) => sgn(v) + "%");
+    chart("#chartUnits", "#tipUnits", d.series, "units", money, (v) => (v < 0 ? "−" : "") + "$" + Math.round(Math.abs(v * BET)));
+    // Drawn when opened: a closed section has no width to draw to.
+    $("#more").addEventListener("toggle", () => chart("#chartClv", "#tipClv", d.series, "clv_avg", (v) => sgn(v) + "%"), { once: true });
     breakdown(d); bybook(d); bymethod(d); filters(); picks(); method(d.rules);
     window.booksReady.then(() => { bybook(d); picks(); method(d.rules); });
     $("#fingerprint").textContent = `${d.ledger.ok ? "Ledger verified" : "LEDGER CHECK FAILED"} · ${d.ledger.picks} picks · head ${d.ledger.head}` + (d.since ? ` · started ${d.since.slice(0, 10)}` : "");

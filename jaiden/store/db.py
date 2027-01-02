@@ -312,6 +312,12 @@ def get_profile(user_id: str = "default") -> dict[str, Any]:
 
 def update_profile(changes: dict[str, Any], user_id: str = "default") -> dict[str, Any]:
     data = get_profile(user_id)
+    unit = changes.get("unit_size")
+    # The form asks only for the usual bet. Until someone sets a bankroll of their own it stays 100 usual bets,
+    # so suggested stakes follow the bet size they gave.
+    if isinstance(unit, (int, float)) and unit > 0 and changes.get("bankroll") is None \
+            and data["bankroll"] == 100 * data["unit_size"]:
+        data["bankroll"] = 100.0 * unit
     for k, v in changes.items():
         if k in DEFAULT_PROFILE and v is not None:
             data[k] = v
