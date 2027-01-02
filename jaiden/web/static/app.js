@@ -114,8 +114,8 @@ function renderGreeting() {
   const h = new Date().getHours();
   const part = h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
   const name = (profile.name || "").trim().split(/\s+/)[0];
-  $("#greeting").innerHTML = name ? `${part}, <span class="name">${esc(name)}</span>.` : `${part}.`;
-  $("#todayLabel").textContent = `${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}`;
+  $("#greeting", welcomeEl).innerHTML = name ? `${part}, <span class="name">${esc(name)}</span>.` : `${part}.`;
+  $("#todayLabel", welcomeEl).textContent = `${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}`;
 }
 
 const slate = {};      // sport -> games
@@ -132,22 +132,22 @@ async function loadSlate() {
   const res = await Promise.allSettled(sports.map((s) => api("/api/tools/schedule", { method: "POST", body: JSON.stringify({ sport: s }) })));
   res.forEach((r, i) => { if (r.status === "fulfilled" && r.value.games?.length) slate[sports[i]] = r.value.games; });
   const avail = Object.keys(slate);
-  if (!avail.length) { $("#slate").hidden = true; return; }
+  if (!avail.length) { $("#slate", welcomeEl).hidden = true; return; }
   slateSport = avail.find((s) => slate[s].some((g) => !isFinal(g))) || avail[0];
-  $("#sportSwitch").innerHTML = avail.map((s) =>
+  $("#sportSwitch", welcomeEl).innerHTML = avail.map((s) =>
     `<button role="tab" data-sport="${s}" aria-selected="${s === slateSport}" class="${s === slateSport ? "active" : ""}">${s.toUpperCase()}<span class="count">${slate[s].length}</span></button>`).join("");
-  $$("#sportSwitch button").forEach((b) => b.addEventListener("click", () => {
+  $$("#sportSwitch button", welcomeEl).forEach((b) => b.addEventListener("click", () => {
     slateSport = b.dataset.sport;
-    $$("#sportSwitch button").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b); });
+    $$("#sportSwitch button", welcomeEl).forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b); });
     renderSlate();
   }));
-  $("#slate").hidden = false;
+  $("#slate", welcomeEl).hidden = false;
   renderSlate();
 }
 function renderSlate() {
   const order = (g) => (isLive(g) ? 0 : isFinal(g) ? 2 : 1);
   const games = [...slate[slateSport]].sort((a, b) => order(a) - order(b) || new Date(a.date) - new Date(b.date));
-  $("#slateStrip").innerHTML = games.map((g, i) => {
+  $("#slateStrip", welcomeEl).innerHTML = games.map((g, i) => {
     const live = isLive(g), fin = isFinal(g);
     const d = new Date(g.date);
     const sameDay = d.toDateString() === new Date().toDateString();
@@ -165,7 +165,7 @@ function renderSlate() {
       <span class="ask">Ask Jaiden →</span>
     </button>`;
   }).join("");
-  $$("#slateStrip .game").forEach((b) => b.addEventListener("click", () => {
+  $$("#slateStrip .game", welcomeEl).forEach((b) => b.addEventListener("click", () => {
     const g = games[Number(b.dataset.i)], L = slateSport.toUpperCase(), m = `${g.away} @ ${g.home}`;
     send(isLive(g) ? `${m} (${L}) is live right now. Any in-game angles worth a look?`
       : isFinal(g) ? `Recap ${m} (${L}): how did the closing line and the trends call it?`
@@ -369,7 +369,7 @@ async function send(text) {
     if (n) {
       trail.hidden = false;
       trail.open = false;
-      $(".t", trail).textContent = `Researched with ${n} tool${n === 1 ? "" : "s"}`;
+      $(".t", trail).textContent = "See what I checked";
     }
     if (!parts.size && !$(".error", bubble)) bubble.innerHTML = `<p class="error">${finished ? "No response." : "The connection dropped before Jaiden finished. Reload this chat in a minute to see the answer, or ask again."}</p>`;
     busy = false; $("#send").disabled = false; $("#stop").hidden = true;
@@ -548,7 +548,7 @@ $("#logoutBtn").addEventListener("click", async () => {
   }
   try { profile = await api("/api/profile"); } catch { profile = {}; }
   renderGreeting();
-  loadSlate().catch(() => ($("#slate").hidden = true));
+  loadSlate().catch(() => ($("#slate", welcomeEl).hidden = true));
   loadStatus();
   loadHistory();
 })();
