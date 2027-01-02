@@ -66,7 +66,7 @@ def test_only_the_top_five_by_ev_are_posted_soonest_first():
     picks = [_pick(i, start=f"2026-12-13T0{i % 5}:10:00+00:00", player=f"Player Number{i}", ev_pct=float(i)) for i in range(1, 11)]
     posts = social.build_thread(picks, NOW, link="", day_n=3, max_picks=5)
     assert len(posts) == 1 and posts[0].startswith("Jaiden top 5 picks, Dec 12, Day 3\n\n")
-    lines = posts[0].split("\n")[2:]
+    lines = posts[0].removesuffix("\n\n21+").split("\n")[2:]
     assert len(lines) == 5
     kept = sorted(int(x.split("Number")[1].split()[0]) for x in lines)
     assert kept == [6, 7, 8, 9, 10]                                              # the five highest EV
@@ -78,7 +78,7 @@ def test_five_or_fewer_picks_are_all_posted_and_the_header_is_not_top_five():
     picks = [_pick(i, ev_pct=float(i)) for i in range(1, 6)]
     head = social.build_thread(picks, NOW, link="", day_n=1, max_picks=5)[0].split("\n")[0]
     assert head == "Jaiden picks, Dec 12, Day 1"
-    assert len(social.build_thread(picks, NOW, link="", day_n=1, max_picks=5)[0].split("\n")) == 7
+    assert len(social.build_thread(picks, NOW, link="", day_n=1, max_picks=5)[0].split("\n")) == 9   # title, blank, 5 picks, blank, 21+
 
 
 def test_ev_ties_fall_back_to_the_model_edge():
@@ -93,7 +93,7 @@ def test_thread_is_one_post_with_day_header_and_no_footer():
     assert len(posts) == 1
     assert posts[0].startswith("Jaiden picks, Dec 12, Day 2\n\n") and "(1/" not in posts[0]
     assert "Research, not advice" not in posts[0] and "http" not in posts[0] and "Full ledger" not in posts[0]
-    lines = posts[0].split("\n")[2:]
+    lines = posts[0].removesuffix("\n\n21+").split("\n")[2:]
     assert len(lines) == 13 and all(f"Number{i} " in "\n".join(lines) for i in range(1, 14))
     assert posts[0].index("Number5 ") < posts[0].index("Number1 ")            # 00:10 start before 01:10
 
@@ -104,13 +104,15 @@ def test_long_day_splits_evenly_and_every_post_keeps_the_header():
     assert len(posts) > 1 and all(len(p) <= 280 for p in posts)
     n = len(posts)
     assert all(p.startswith(f"Jaiden picks, Dec 12, Day 3 ({i}/{n})") for i, p in enumerate(posts, 1))
-    counts = [len(p.split("\n")) - 2 for p in posts]
+    assert posts[-1].endswith("\n\n21+") and not any("21+" in p for p in posts[:-1])
+    counts = [len(p.removesuffix("\n\n21+").split("\n")) - 2 for p in posts]
     assert max(counts) - min(counts) <= 1 and sum(counts) == 13
 
 
 def test_a_link_is_only_added_when_configured():
     assert "Full ledger: https://x.example/t" in social.build_thread([_pick(1)], NOW, link="https://x.example/t", day_n=1)[-1]
     assert "http" not in social.build_thread([_pick(1)], NOW, link="", day_n=1)[0]
+    assert social.build_thread([_pick(1)], NOW, link="https://x.example/t", day_n=1)[-1].endswith("\n\n21+")
 
 
 @pytest.fixture
