@@ -12,9 +12,8 @@ from jaiden.store.db import PICK_FIXED
 
 NOW = datetime(2026, 12, 29, 17, 30, tzinfo=timezone.utc)      # 12:30 pm ET
 START = "2026-12-30T00:10:00+00:00"                            # 7:10 pm ET the same day
-GOOD = ("Hard Rock is paying -110 on Seider tonight, and our fair price is -127. A $100 bet there wins $91, when we think $79 "
-        "would be fair for the risk. That extra $12 is why we're betting it. Seider has also had at least 2 shots in 5 of the "
-        "last 5 games against the Rangers. We'll take that price all day!")
+GOOD = ("Hard Rock is paying -110 on Seider tonight, and our fair price is -127. Seider has also had at least 2 shots in 5 of "
+        "the last 5 games against the Rangers.")
 
 
 def pick(**kw):
@@ -104,8 +103,8 @@ def test_game_line_facts(monkeypatch):
 def test_a_good_paragraph_passes_and_wrong_ones_do_not(seider):
     f = writeup.facts(pick())
     assert writeup.problems(GOOD, f) == []
-    for old, new in (("5 of the last 5", "4 of the last 5"), ("2 shots", "3 shots"), ("-127", "-140"), ("extra $12", "extra $15"),
-                     ("We'll take that price all day!", "It's a lock!"), ("Rangers.", "Rangers!"), ("-110", "+110"),
+    for old, new in (("5 of the last 5", "4 of the last 5"), ("2 shots", "3 shots"), ("-127", "-140"), ("Rangers.", "Rangers. It's a lock!"),
+                     ("2 shots", "2 shots!!"), ("-110", "+110"),
                      ("tonight", "with injuries")):
         assert old in GOOD
         assert writeup.problems(GOOD.replace(old, new), f), new
@@ -156,7 +155,7 @@ def test_daily_post_is_the_top_pick_once(seider, monkeypatch):
     assert "skipped" in social.post_daily(NOW)
     assert sent == preview["posts"] and len(asked) == 1             # posted exactly what was previewed
     assert sent[0].partition(" ")[2].startswith("Jaiden's bet of the day | Dec 29, Day 1\n\nMoritz Seider (DET/NYR) Over 1.5 shots "
-                              "on goal\n-110 @ Hard Rock\n\nHard Rock is") and sent[0].endswith("\n\n21+") and sent[0].split()[-2] in ["\U0001F3D2", *social.END_EMOJI]
+                              "on goal\n-110 @ Hard Rock\n\nHard Rock is") and "21+" not in sent[0] and sent[0].split()[-1] in ["\U0001F3D2", *social.END_EMOJI]
 
 
 def test_sample_before_todays_picks(seider, monkeypatch):
@@ -231,7 +230,6 @@ def test_two_weeks_of_posts_vary_and_previews_leave_no_trace(seider, monkeypatch
 # ------------------------------------------------------------------ the price leads, the trend only supports
 def test_price_comes_first_and_the_fair_price_is_ours(seider):
     f = writeup.facts(pick())
-    assert (f["wins"], f["fair_wins"]) == (91, 79)
     says = lambda text: " | ".join(writeup.problems(text, f))  # noqa: E731
     for claim in ("the market is at -127", "other books want -127", "most books are near -127", "everyone else has it at -127",
                   "the consensus is -127", "sharp books sit at -127"):
@@ -240,8 +238,8 @@ def test_price_comes_first_and_the_fair_price_is_ours(seider):
     flipped = GOOD.replace("Hard Rock is paying -110 on Seider tonight, and our fair price is -127.",
                            "Our fair price is -127 on Seider tonight, and Hard Rock is paying -110.")
     assert "sportsbook's price before our fair price" in says(flipped)
-    assert "payout before" in says(GOOD.replace("$91", "$0").replace("$79", "$91").replace("$0", "$79"))
-    assert "explain the gap" in says(GOOD.replace("A $100 bet there wins $91, when we think $79 would be fair for the risk. ", ""))
+    for extra in (" A $100 bet there wins $91.", " That's a bigger payout."):
+        assert "no payouts" in says(GOOD.replace("-127.", "-127." + extra)), extra
 
 
 def test_one_trend_after_the_price_and_never_the_reason(seider):
@@ -253,8 +251,9 @@ def test_one_trend_after_the_price_and_never_the_reason(seider):
     for reason in ("We love it because Seider has had at least 2 shots in 5 of the last 5 games against the Rangers.",
                    trend + " That's why we're in.", trend + " So we're on it."):
         assert "isn't the reason" in says(GOOD.replace(trend, reason)), reason
+    assert "no closing line" in says(GOOD + " We'll take that price all day!")
     prompt = writeup._prompt(f, [])
-    assert "Our fair price: -127" in prompt and "arket" not in prompt and prompt.count("Seider has had") == 1
+    assert "Our fair price: -127" in prompt and "arket" not in prompt and "$" not in prompt and prompt.count("Seider has had") == 1
 
 
 def test_cold_run_shares_the_trend_sentence(seider):

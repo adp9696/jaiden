@@ -150,7 +150,7 @@ def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = 
     """Turn today's picks into one post, or several if they exceed `max_len`.
 
     Only the `max_picks` highest-EV picks are used, listed soonest game first. Every post starts
-    "Jaiden top 5 picks, Dec 12, Day 2" ("Jaiden picks" when nothing was left out). A link is only added if configured. The last post ends "21+"."""
+    "Jaiden top 5 picks, Dec 12, Day 2" ("Jaiden picks" when nothing was left out). A link is only added if configured."""
     max_len = config.X_MAX_LEN if max_len is None else max_len
     cap_picks = config.X_MAX_PICKS if max_picks is None else max_picks
     trimmed = bool(cap_picks) and len(picks) > cap_picks
@@ -162,7 +162,7 @@ def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = 
     label = f"Jaiden top {cap_picks} picks" if trimmed else "Jaiden picks"
     head = f"{label}, {et.strftime('%b')} {et.day}, Day {track_day(now) if day_n is None else day_n}"
     link = config.X_LINK if link is None else link
-    footer_cost = len(AGE_NOTE) + 2 + ((len("Full ledger: ") + LINK_LEN + 2) if link else 0)
+    footer_cost = (len("Full ledger: ") + LINK_LEN + 2) if link else 0
     cap = max_len - len(head + " (10/10)") - 2 - footer_cost
     chunks = _pack(lines, cap)
     n = len(chunks)
@@ -172,14 +172,11 @@ def build_thread(picks: list[dict[str, Any]], now: datetime, link: str | None = 
         body = title + "\n\n" + "\n".join(ch)
         if link and i == n:
             body += f"\n\nFull ledger: {link}"
-        if i == n:
-            body += f"\n\n{AGE_NOTE}"
         posts.append(body)
     return posts
 
 
 TOP_EMOJI = ["\U0001F525", "\U0001F3AF", "\U0001F4B0", "\u26A1", "\U0001F440", "\U0001F4C8", "\U0001F6A8"]
-AGE_NOTE = "21+"          # the last line of every post
 END_EMOJI = ["\U0001F4AA", "\U0001F64C", "\U0001F44A", "\U0001F91D"]      # used along with the sport's own
 HISTORY_KEY = "x:history"
 HISTORY_POSTS = 10
@@ -227,7 +224,6 @@ def build_writeup(picks: list[dict[str, Any]], now: datetime, reuse: bool = True
             f"{w['text']} {end}")
     if config.X_LINK:
         text += f"\n\nFull ledger: {config.X_LINK}"
-    text += f"\n\n{AGE_NOTE}"
     out = {**w, "text": text, "pick_id": p["id"], "paragraph": w["text"], "top": top, "end": end}
     db.cache_set(key, out, 5 * 86400)
     return out

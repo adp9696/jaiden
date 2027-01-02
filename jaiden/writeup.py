@@ -1,7 +1,7 @@
 """The short paragraph that goes with the bet of the day on X.
 
-The post is about the price: what the book pays, our fair price, and what that gap is worth on a $100 bet. One trend may
-support it but is never the reason. The fair price is Jaiden's own number (`fair_odds`, several books with their margins
+The post is three things and nothing more: what the book pays, our fair price, and at most one supporting trend, which is
+never given as the reason. The fair price is Jaiden's own number (`fair_odds`, several books with their margins
 removed), so the post must never call it the market's or another book's price.
 
 Every statement comes from `facts()`: the pick's own prices, the player's game log and recent results. Claude only
@@ -25,7 +25,7 @@ from jaiden.data import cache, nfl, nhl, teams
 
 log = logging.getLogger("jaiden.writeup")
 ET = ZoneInfo("America/New_York")
-MIN_WORDS, MAX_WORDS = 35, 80
+MIN_WORDS, MAX_WORDS = 10, 50
 NHL_AVG_SHOTS = 27.5          # shots a team allows in a typical game, to tell a busy opponent from a quiet one
 STAT_WORDS = {
     "points": "points", "rebounds": "rebounds", "assists": "assists", "threes": "threes",
@@ -55,11 +55,6 @@ def _num(x: float) -> str:
 
 def _price(p: float) -> str:
     return f"{int(round(p)):+d}"
-
-
-def wins_on_100(p: float) -> int:
-    """Profit in whole dollars on a winning $100 bet."""
-    return round(p if p > 0 else 10000 / -p)
 
 
 def _day(s: Any) -> date | None:
@@ -283,10 +278,8 @@ def facts(pick: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
         "subject": subject, "bet": bet_line(pick), "sport": sport, "book": BOOKS.get(pick["book"], pick["book"]),
         "price": _price(pick["price"]), "fair": _price(pick["fair_odds"]) if pick.get("fair_odds") else None,
-        "wins": None, "fair_wins": None, "helps": [], "trend": None, "must": {}, "_strength": {}, "caution": None, "pairs": set(), "_break_even": om.implied_prob(pick["price"]),
+        "helps": [], "trend": None, "must": {}, "_strength": {}, "caution": None, "pairs": set(), "_break_even": om.implied_prob(pick["price"]),
     }
-    if pick.get("fair_odds") and (w := wins_on_100(pick["price"])) > (fw := wins_on_100(pick["fair_odds"])):
-        out["wins"], out["fair_wins"] = w, fw
     try:
         (_prop_facts if prop else _game_facts)(pick, out)
     except Exception as e:
@@ -314,20 +307,17 @@ def bet_line(pick: dict[str, Any]) -> str:
 SYSTEM = """You write the paragraph under Jaiden's bet of the day on X. Jaiden is a sports-betting research product, \
 and readers are everyday fans.
 
-The post is about one thing: the sportsbook is paying more than our fair price, and that gap is why we're betting. \
-Followers read these every day, so make each one feel freshly written. Sound like a friendly, knowledgeable friend, not a report.
-
-Say it in this order:
+The post says three things, in this order, and then stops:
 1. The sportsbook and its price.
 2. Our fair price. Always call it "our fair price". It is our own number, so never say or hint that it is what the market, \
 other books or anyone else is offering.
-3. Why the gap makes it worth a bet, using the $100 bet: what it wins at the sportsbook, then what it would win at our fair price.
-4. If you are given a trend, one sentence about it, as extra support. Never call it the reason for the bet, and never use words \
+3. If you are given a trend, one sentence about it, as extra support. Never call it the reason for the bet, and never use words \
 like "because", "so" or "that's why" with it. If there is a cold run, say so honestly in that same sentence.
-You may end with a few words about the price.
 
 Rules:
-- One paragraph, 40 to 65 words, plain everyday language. Say "we".
+- One short paragraph, 20 to 40 words, plain everyday language. Sound like a friendly, knowledgeable friend, not a report.
+- Followers read these every day, so word each one freshly.
+- Don't explain the gap between the prices, give payouts or dollar amounts, or add a closing line.
 - Use only the facts you are given, and don't add causes, news, health, motivation or opinions about form.
 - Copy numbers exactly. You may round an average to the "about" figure. Write numbers as digits.
 - At most one exclamation mark. No emojis, hashtags, links, dashes as punctuation, or betting jargon such as EV or no-vig.
@@ -335,21 +325,16 @@ Rules:
 
 Examples of the style. Match their order, tone and length, but don't copy their phrases:
 
-Hard Rock is paying +120 on this one, and our fair price is +108. A $100 bet there wins $120, when we think $108 would be a fair \
-payout for the risk. That extra $12 is why we're betting it. Granlund has also had 1 shot or fewer in 7 of the last 10 games.
+Hard Rock is paying +120 on this one, and our fair price is +108. Granlund has also had 1 shot or fewer in 7 of the last 10 games.
 
-You can get Chase at -110 on BetRivers today, and our fair price is -127. That's $91 in winnings on a $100 bet, where we'd \
-call $79 fair. We'll happily take the extra $12! He's had 6 or more catches in 9 of 14 games this season too, though only \
-1 of the last 5.
+You can get Chase at -110 on BetRivers today, and our fair price is -127. He's had 6 or more catches in 9 of 14 games this \
+season too, though only 1 of the last 5.
 
 Reply with the paragraph only."""
 
 
 def _prompt(f: dict[str, Any], recent: list[str]) -> str:
     lines = [f"Bet: {f['bet']}", f"Sportsbook and price: {f['book']} at {f['price']}", f"Our fair price: {f['fair']}"]
-    if f["wins"]:
-        lines.append(f"A winning $100 bet pays ${f['wins']} at {f['book']}. At our fair price it would pay ${f['fair_wins']}. "
-                     f"The gap is ${f['wins'] - f['fair_wins']}.")
     if f["trend"]:
         lines.append(f"Trend, for one supporting sentence{' (must mention)' if f['trend'] in f['must'] else ''}: {f['trend']}")
     if f["caution"]:
@@ -371,7 +356,7 @@ def problems(text: str, f: dict[str, Any]) -> list[str]:
     t = _digits(text)
     words = len(text.split())
     if not MIN_WORDS <= words <= MAX_WORDS:
-        out.append(f"it has {words} words; write 40 to 65")
+        out.append(f"it has {words} words; write 20 to 40")
     if text.count("!") > 1:
         out.append("more than one exclamation mark")
     if m := BANNED.search(t):
@@ -379,8 +364,6 @@ def problems(text: str, f: dict[str, Any]) -> list[str]:
     prices = {f["price"], f["fair"]}
     said = f"{f['trend'] or ''} {f['caution'] or ''}"
     numbers = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", f"{f['bet']} {said}")} | {float(p[1:]) for p in prices if p}
-    dollars = {100, f["wins"], f["fair_wins"], f["wins"] - f["fair_wins"]} if f["wins"] else set()
-    numbers |= dollars
     pairs = {(h, n) for h, n in f["pairs"] if {h, n} - {0} <= numbers}
     for x in re.findall(r"\d+(?:\.\d+)?", t):
         if float(x) not in numbers:
@@ -403,11 +386,11 @@ def problems(text: str, f: dict[str, Any]) -> list[str]:
     if f["caution"] and not any(re.search(r"only|just \d|none|hasn't|quiet|cold|slow|missed", x, re.I)
                                 for x in _sentences(t) if TREND_TALK.search(x)):
         out.append("the cold run is missing")
-    return list(dict.fromkeys(out + _off_message(text, t, f, dollars)))
+    return list(dict.fromkeys(out + _off_message(t, f)))
 
 
-def _off_message(text: str, t: str, f: dict[str, Any], dollars: set[int]) -> list[str]:
-    """Breaks of the post's shape: the book's price, our fair price, what the gap is worth, then at most one trend."""
+def _off_message(t: str, f: dict[str, Any]) -> list[str]:
+    """Breaks of the post's shape: the book's price, our fair price, then at most one trend, and nothing after it."""
     out = []
     if m := MARKET_TALK.search(t):
         out.append(f"don't say {m[0]!r}: {f['fair']} is our fair price, not what anyone else offers")
@@ -417,24 +400,19 @@ def _off_message(text: str, t: str, f: dict[str, Any], dollars: set[int]) -> lis
             out.append(f'call {f["fair"]} "our fair price" in the same sentence')
         if first > fair:
             out.append("give the sportsbook's price before our fair price")
-    for d in re.findall(r"\$(\d+)", t):
-        if int(d) not in dollars:
-            out.append(f"${d} is not in the facts")
-    if f["wins"]:
-        at = [m.start() if (m := re.search(rf"\${n}\b(?! (bet|stake|wager))", t)) else -1 for n in (f["wins"], f["fair_wins"])]
-        if "$100" not in t or min(at) < 0:
-            out.append(f"explain the gap on a $100 bet: it wins ${f['wins']} there and ${f['fair_wins']} at our fair price")
-        elif at[0] > at[1]:
-            out.append("give the sportsbook's payout before the payout at our fair price")
+    if "$" in t or re.search(r"\b(dollars?|bucks|payout|winnings)\b", t, re.I):
+        out.append("no payouts or dollar amounts")
     trends = [x for x in _sentences(t) if TREND_TALK.search(x)]
     if len(trends) > 1:
         out.append("keep the trend to one sentence")
     if trends:
         start = t.find(trends[0])
-        if start < max(first, fair, *(at if f["wins"] else [0])):
-            out.append("the price and the payouts come before the trend")
+        if start < max(first, fair):
+            out.append("both prices come before the trend")
         if m := REASON_TALK.search(t[start:]):
             out.append(f"the trend isn't the reason for the bet: drop {m[0]!r} there")
+        if not t.rstrip().endswith(trends[-1]):
+            out.append("stop after the trend: no closing line")
     return out
 
 
@@ -455,7 +433,7 @@ def repeats(text: str, recent: list[str]) -> list[str]:
     for old in recent:
         if _plain(text)[:3] == _plain(old)[:3]:
             out.append(f"it opens like a recent post (\"{' '.join(text.split()[:3])}\")")
-        if _plain(text)[-4:] == _plain(old)[-4:]:
+        if not re.search(r"\d", _digits(_sentences(text)[-1])) and _plain(text)[-4:] == _plain(old)[-4:]:
             out.append(f"it ends like a recent post (\"{_sentences(text)[-1]}\")")
         for run in sorted(runs(text) & runs(old))[:1]:
             out.append(f"it repeats \"{' '.join(run)}\" from a recent post")
@@ -478,14 +456,6 @@ OPENERS = ["{book} is paying {price} on {s}, and our fair price is {fair}.",
            "We're getting {price} on {s} at {book}, and our fair price is {fair}.",
            "Today's biggest gap is {price} on {s} at {book}, compared with our fair price of {fair}.",
            "At {price}, {book} beats our fair price of {fair} on {s}."]
-GAP = ["A $100 bet there wins ${wins}, when we think ${fair_wins} would be a fair payout for the risk. That extra ${gap} is why we're betting it.",
-       "Bet $100 and you'd win ${wins}. We'd call ${fair_wins} fair for the risk, and the ${gap} in between is what we're after.",
-       "On a $100 bet that's ${wins} in winnings, and we only need ${fair_wins} to call it fair. The extra ${gap} makes it worth a bet.",
-       "That works out to ${wins} on a winning $100 bet, compared with the ${fair_wins} we'd call fair. We're betting it for that ${gap}."]
-NO_GAP = "It pays a little more than we think the risk is worth, and that small gap is the whole case for betting it today."
-CLOSERS = ["We'll take that price all day!", "Good number, and we're on it.", "Sign us up at that price.", "That's a gap worth betting.",
-           "We like what we're being paid here.", "The price is right for us.", "Count us in at that number!",
-           "That's better than we'd ask for."]
 
 
 def _least_used(options: list[str], recent: list[str]) -> str:
@@ -504,13 +474,12 @@ def _he(text: str, subject: str) -> str:
 
 
 def template(f: dict[str, Any], recent: list[str] | None = None) -> str:
-    """The same post without Claude, with openings and closings that rotate."""
+    """The same post without Claude, with openings that rotate."""
     recent = recent or []
     use = lambda options, **kw: _least_used(options, recent).format(**kw)  # noqa: E731
     if not f["fair"]:
-        return f"{f['book']} has {f['subject']} at {f['price']} today. {use(CLOSERS)}"
-    parts = [use(OPENERS, s=f["subject"], book=f["book"], price=f["price"], fair=f["fair"]),
-             use(GAP, wins=f["wins"], fair_wins=f["fair_wins"], gap=f["wins"] - f["fair_wins"]) if f["wins"] else NO_GAP]
+        return f"{f['book']} has {f['subject']} at {f['price']} today."
+    parts = [use(OPENERS, s=f["subject"], book=f["book"], price=f["price"], fair=f["fair"])]
     cold = _he(f["caution"], f["subject"]) if f["caution"] else None
     if f["trend"]:
         t = re.sub(r"\d+\.\d (.*) \((about \d+)\)\.$", r"\2 \1.", f["trend"])
@@ -520,7 +489,7 @@ def template(f: dict[str, Any], recent: list[str] | None = None) -> str:
         parts.append(t[0].upper() + t[1:-1] + (f", though {cold}" if cold else "."))
     elif cold:
         parts.append(f"Worth knowing: {cold}")
-    return " ".join([*(x[0].upper() + x[1:] for x in parts), use(CLOSERS)])
+    return " ".join(x[0].upper() + x[1:] for x in parts)
 
 
 def write(pick: dict[str, Any], recent: list[str] | None = None) -> dict[str, Any]:
