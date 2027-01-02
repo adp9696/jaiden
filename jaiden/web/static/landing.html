@@ -170,7 +170,7 @@
   if (beta) {
     document.getElementById("plansBox").hidden = true;
     document.getElementById("seePlans").hidden = true;
-    document.getElementById("navPricing").textContent = "Waitlist";
+    document.getElementById("navPricing").hidden = true;
     const form = document.getElementById("waitlistForm"), msg = document.getElementById("wlMsg"), btn = document.getElementById("wlBtn");
     form.addEventListener("submit", async (e) => {
       e.preventDefault();

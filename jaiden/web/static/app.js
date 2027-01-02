@@ -9,6 +9,7 @@ const ICON = {
   check: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
   x: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>`,
   chev: `<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>`,
   copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>`,
 };
 
@@ -77,9 +78,15 @@ async function loadStatus() {
 async function loadHistory() {
   const chats = await api("/api/chats").catch(() => []);
   $("#history").innerHTML = chats.length
-    ? chats.map((c) => `<li data-id="${esc(c.chat_id)}" class="${c.chat_id === chatId ? "active" : ""}" title="${esc(c.title)}">${esc(c.title)}</li>`).join("")
+    ? chats.map((c) => `<li data-id="${esc(c.chat_id)}" class="${c.chat_id === chatId ? "active" : ""}" title="${esc(c.title)}"><span>${esc(c.title)}</span><button type="button" class="del" aria-label="Delete chat: ${esc(c.title)}" title="Delete chat">${ICON.trash}</button></li>`).join("")
     : `<li class="empty">No research yet</li>`;
-  $$("#history li[data-id]").forEach((li) => li.addEventListener("click", () => openChat(li.dataset.id)));
+  $$("#history li[data-id]").forEach((li) => li.addEventListener("click", (e) => (e.target.closest(".del") ? deleteChat(li.dataset.id) : openChat(li.dataset.id))));
+}
+async function deleteChat(id) {
+  if (!confirm("Delete this chat? You can't undo this.")) return;
+  try { await api(`/api/chats/${id}`, { method: "DELETE" }); } catch (e) { toast(e.message); return; }
+  toast("Chat deleted");
+  if (id === chatId) newChat(); else loadHistory();
 }
 async function openChat(id) {
   chatId = id;

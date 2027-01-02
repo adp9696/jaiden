@@ -172,6 +172,31 @@ def test_users_cannot_see_each_others_data(fake_turns):
     assert len(a.get("/api/bets").json()) == 1
 
 
+def test_delete_chat(fake_turns, monkeypatch):
+    gone = []
+    monkeypatch.setattr(web.runner, "delete_session", gone.append)
+    a, b = signup("a@example.com"), signup("b@example.com")
+    ask(a, "First"), ask(a, "Second")
+    second, first = (c["chat_id"] for c in sorted(a.get("/api/chats").json(), key=lambda c: c["title"], reverse=True))
+    db.set_chat_session(first, "sess_1")
+    used = a.get("/api/me").json()["usage"]["used"]
+    assert b.delete(f"/api/chats/{first}").status_code == 404                    # someone else's
+    uid = db.get_chat(first)["user_id"]
+    assert web._claim_turn(uid)
+    assert a.delete(f"/api/chats/{first}").status_code == 409                    # still answering
+    web._release_turn(uid)
+    assert a.delete(f"/api/chats/{first}").json() == {"deleted": True}
+    assert [c["chat_id"] for c in a.get("/api/chats").json()] == [second]
+    assert db.get_messages(first) == [] and db.get_messages(second)
+    assert a.get("/api/me").json()["usage"]["used"] == used                      # questions aren't handed back
+    for _ in range(50):
+        if gone:
+            break
+        time.sleep(0.02)
+    assert gone == ["sess_1"]
+    assert a.delete(f"/api/chats/{first}").status_code == 404
+
+
 def test_logged_out_requests_are_rejected():
     c = client()
     for path in ("/api/chats", "/api/profile", "/api/bets", "/api/me", "/api/status"):

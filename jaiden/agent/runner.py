@@ -303,6 +303,16 @@ def _answer_tool(session_id: str, tool_use_id: str, name: str, args: dict[str, A
         print(f"[jaiden] failed to send tool result for {name}: {e}")
 
 
+def delete_session(session_id: str) -> bool:
+    """Delete the agent's own copy of a conversation."""
+    try:
+        _client().beta.sessions.delete(session_id)
+        return True
+    except Exception as e:
+        log.warning("could not delete session %s: %s", session_id, e)
+        return False
+
+
 def interrupt(chat_id: str) -> bool:
     chat = db.get_chat(chat_id)
     if not chat or not chat.get("session_id"):

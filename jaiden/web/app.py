@@ -436,6 +436,20 @@ def chats(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     return [{k: c[k] for k in ("chat_id", "title", "created_at")} for c in db.list_chats(user["id"])]
 
 
+@app.delete("/api/chats/{chat_id}")
+def delete_chat(chat_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, bool]:
+    chat = _own_chat(chat_id, user)
+    if not _claim_turn(user["id"]):      # an answer being written would be saved to a chat that is gone
+        raise HTTPException(409, "Jaiden is still answering. Delete the chat when it's done.")
+    try:
+        db.delete_chat(chat_id)
+    finally:
+        _release_turn(user["id"])
+    if chat.get("session_id"):
+        threading.Thread(target=runner.delete_session, args=(chat["session_id"],), daemon=True).start()
+    return {"deleted": True}
+
+
 @app.get("/api/chats/{chat_id}/messages")
 def messages(chat_id: str, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     _own_chat(chat_id, user)

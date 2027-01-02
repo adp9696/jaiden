@@ -569,6 +569,13 @@ def list_chats(user_id: str = "default") -> list[dict[str, Any]]:
             "SELECT * FROM chats WHERE user_id=? ORDER BY created_at DESC LIMIT 50", (user_id,)).fetchall()]
 
 
+def delete_chat(chat_id: str) -> None:
+    """Remove a chat and its messages. The usage rows stay, so deleting chats doesn't hand questions back."""
+    with connect() as c:
+        c.execute("DELETE FROM messages WHERE chat_id=?", (chat_id,))
+        c.execute("DELETE FROM chats WHERE chat_id=?", (chat_id,))
+
+
 def add_message(chat_id: str, role: str, content: str) -> None:
     with connect() as c:
         c.execute("INSERT INTO messages(chat_id, role, content, created_at) VALUES(?,?,?,?)",
